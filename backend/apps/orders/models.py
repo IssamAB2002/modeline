@@ -7,6 +7,10 @@ from apps.cart.models import Cart
 from apps.shop.models import Product
 
 
+def generate_order_number() -> str:
+    return "ORD-" + uuid.uuid4().hex[:8].upper()
+
+
 class Order(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "قيد الانتظار"
@@ -24,12 +28,12 @@ class Order(models.Model):
     status = models.CharField(
         max_length=15, choices=Status.choices, default=Status.PENDING, verbose_name='الحالة'
     )
-    cart = models.ForeignKey(
+    cart = models.OneToOneField(
         Cart,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="orders",
+        related_name="order",
         verbose_name='السلة',
     )
 
@@ -89,7 +93,7 @@ class Order(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.order_number:
-            self.order_number = "ORD-" + uuid.uuid4().hex[:8].upper()
+            self.order_number = generate_order_number()
         super().save(*args, **kwargs)
 
 
@@ -122,6 +126,9 @@ class OrderItem(models.Model):
         return self.unit_price_da_snapshot * self.quantity
 
 
+THANKS_MESSAGE_CACHE_KEY = "singleton:thanks_message"
+
+
 class ThanksMessage(models.Model):
     body = models.TextField(verbose_name='نص الرسالة')
     is_active = models.BooleanField(default=True, verbose_name='نشطة')
@@ -134,3 +141,27 @@ class ThanksMessage(models.Model):
 
     def __str__(self):
         return self.body[:60]
+
+
+class FailedOrder(models.Model):
+    """Dead-letter record for an order write that exhausted Celery retries.
+
+    Written by `create_order_task`'s failure hook — the order the customer
+    was told was placed (order_number was already generated and returned to
+    them) never made it into Postgres, so this is the only remaining record
+    of it until staff intervene.
+    """
+    cart_id = models.IntegerField(verbose_name='معرّف السلة')
+    order_number = models.CharField(max_length=20, verbose_name='رقم الطلب')
+    payload = models.JSONField(verbose_name='بيانات الطلب')
+    error_message = models.TextField(verbose_name='رسالة الخطأ')
+    retries = models.PositiveIntegerField(default=0, verbose_name='عدد المحاولات')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='تاريخ الفشل')
+
+    class Meta:
+        ordering = ("-created_at",)
+        verbose_name = "طلب فاشل"
+        verbose_name_plural = "الطلبات الفاشلة"
+
+    def __str__(self):
+        return f"{self.order_number} (cart #{self.cart_id})"

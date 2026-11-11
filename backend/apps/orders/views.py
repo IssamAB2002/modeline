@@ -1,3 +1,5 @@
+from django.core.cache import cache
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.generics import RetrieveAPIView
 from rest_framework.response import Response
@@ -6,15 +8,21 @@ from rest_framework.views import APIView
 from apps.cart.models import Cart
 from apps.shop.models import Baladia, Hub, Wilaya
 
-from .models import Order, OrderItem, ThanksMessage
+from .models import THANKS_MESSAGE_CACHE_KEY, Order, ThanksMessage, generate_order_number
+from .tasks import create_order_task
 from .serializers import OrderCreateSerializer, OrderSerializer
+
+THANKS_MESSAGE_CACHE_TTL = 60 * 60 * 6
 
 
 class OrderCreateView(APIView):
     """
     POST /api/orders/
-    Creates an Order from an active cart.  Snapshots all line items,
-    computes totals, and marks the source cart as converted.
+    Validates against an active cart and replies immediately with an order
+    number generated on the spot — the actual Order/OrderItem rows are
+    written by a Celery task (`create_order_task`) off the request path, so
+    a slow/overloaded DB can't stall checkout. See REDIS_CACHING_PLAN.md
+    Phase 5.
     """
 
     def post(self, request):
@@ -59,42 +67,67 @@ class OrderCreateView(APIView):
         subtotal = sum(item.line_total for item in cart_items)
         shipping = data.get("shipping_da", 0)
         grand_total = subtotal + shipping
+        shipping_type = data.get("shipping_type", Order.ShippingType.HOME)
+        order_number = generate_order_number()
 
-        order = Order.objects.create(
-            cart=cart,
-            subtotal_da=subtotal,
-            shipping_da=shipping,
-            grand_total_da=grand_total,
-            shipping_type=data.get("shipping_type", Order.ShippingType.HOME),
-            full_name=data["full_name"],
-            phone=data["phone"],
-            city=data.get("city", ""),
-            baladia=data.get("baladia", ""),
-            address_line=data.get("address_line", ""),
-            notes=data.get("notes", ""),
-            wilaya_ref=wilaya_ref,
-            baladia_ref=baladia_ref,
-            hub_ref=hub_ref,
+        order_fields = {
+            "subtotal_da": str(subtotal),
+            "shipping_da": str(shipping),
+            "grand_total_da": str(grand_total),
+            "shipping_type": shipping_type,
+            "full_name": data["full_name"],
+            "phone": data["phone"],
+            "city": data.get("city", ""),
+            "baladia": data.get("baladia", ""),
+            "address_line": data.get("address_line", ""),
+            "notes": data.get("notes", ""),
+            "wilaya_ref_id": wilaya_ref.id if wilaya_ref else None,
+            "baladia_ref_id": baladia_ref.id if baladia_ref else None,
+            "hub_ref_id": hub_ref.id if hub_ref else None,
+        }
+        items = [
+            {
+                "product_id": item.product_id,
+                "quantity": item.quantity,
+                "unit_price_da_snapshot": str(item.unit_price_da_snapshot),
+                "sku_snapshot": item.sku_snapshot,
+                "product_name_snapshot_ar": item.product_name_snapshot_ar,
+                "selected_size_snapshot": item.selected_size or "",
+                "selected_color_snapshot": item.selected_color or "",
+            }
+            for item in cart_items
+        ]
+
+        forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR", "")
+        client_ip = (forwarded_for.split(",")[0].strip() if forwarded_for
+                     else request.META.get("REMOTE_ADDR", ""))
+
+        create_order_task.delay(
+            cart.id, order_number, order_fields, items,
+            client_ip,
+            request.META.get("HTTP_USER_AGENT", ""),
+            request.COOKIES.get("_fbp"),
+            request.COOKIES.get("_fbc"),
         )
 
-        OrderItem.objects.bulk_create([
-            OrderItem(
-                order=order,
-                product=item.product,
-                quantity=item.quantity,
-                unit_price_da_snapshot=item.unit_price_da_snapshot,
-                sku_snapshot=item.sku_snapshot,
-                product_name_snapshot_ar=item.product_name_snapshot_ar,
-                selected_size_snapshot=item.selected_size or "",
-                selected_color_snapshot=item.selected_color or "",
-            )
-            for item in cart_items
-        ])
-
-        cart.status = Cart.Status.CONVERTED
-        cart.save(update_fields=["status"])
-
-        return Response(OrderSerializer(order).data, status=status.HTTP_201_CREATED)
+        return Response(
+            {
+                "order_number": order_number,
+                "status": Order.Status.PENDING,
+                "subtotal_da": subtotal,
+                "shipping_da": shipping,
+                "grand_total_da": grand_total,
+                "shipping_type": shipping_type,
+                "full_name": data["full_name"],
+                "phone": data["phone"],
+                "city": data.get("city", ""),
+                "baladia": data.get("baladia", ""),
+                "address_line": data.get("address_line", ""),
+                "notes": data.get("notes", ""),
+                "created_at": timezone.now(),
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
 
 
 class OrderDetailView(RetrieveAPIView):
@@ -109,5 +142,9 @@ class ThanksMessageView(APIView):
     """GET /api/orders/thanks-message/ → return the active thanks message body."""
 
     def get(self, request):
-        msg = ThanksMessage.objects.filter(is_active=True).first()
-        return Response({"body": msg.body if msg else ""})
+        body = cache.get(THANKS_MESSAGE_CACHE_KEY)
+        if body is None:
+            msg = ThanksMessage.objects.filter(is_active=True).first()
+            body = msg.body if msg else ""
+            cache.set(THANKS_MESSAGE_CACHE_KEY, body, THANKS_MESSAGE_CACHE_TTL)
+        return Response({"body": body})

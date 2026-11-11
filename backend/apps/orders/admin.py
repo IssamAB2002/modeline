@@ -4,7 +4,7 @@ from django import forms
 from django.contrib import admin
 from django.utils.html import format_html
 
-from .models import Order, OrderItem, ThanksMessage
+from .models import FailedOrder, Order, OrderItem, ThanksMessage
 from .zr_service import delete_parcel, post_parcel, ZRServiceError
 
 
@@ -116,6 +116,25 @@ class OrderAdmin(admin.ModelAdmin):
             tracking = obj.zr_tracking_number or str(obj.zr_parcel_id)[:8]
             return format_html('<span style="color:#1a7a1a;font-weight:600">✓ {}</span>', tracking)
         return format_html('<span style="color:#999">—</span>')
+
+
+@admin.register(FailedOrder)
+class FailedOrderAdmin(admin.ModelAdmin):
+    """Dead-letter view for Phase 5 order writes that exhausted retries.
+
+    A customer was told this order number was placed and it never made it
+    into Postgres — these need a human to call the customer and re-enter
+    the order by hand, not a code fix.
+    """
+    list_display = ("order_number", "cart_id", "retries", "created_at")
+    search_fields = ("order_number",)
+    readonly_fields = ("cart_id", "order_number", "payload", "error_message", "retries", "created_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(ThanksMessage)
