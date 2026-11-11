@@ -1,5 +1,5 @@
 import { API } from './config.js';
-import { loadCart, addToCart, getCartId, getCartItems, clearCart, removeItem, updateQty } from './cart.js';
+import { loadCart, addToCart, getCartId, getCartItems, clearCart, removeItem, updateQty, onCartChange } from './cart.js';
 import { loadSettings } from './settings.js';
 import { initNav } from './nav.js';
 import { initFooter } from './footer.js';
@@ -339,6 +339,70 @@ function _renderProductInfo() {
       <span class="avail-label">${avail.label}</span>
     </div>` : '';
 
+  // Inline checkout — always on the page, no popup/dialog. Sits between
+  // availability and meta rather than after the whole info column, so the
+  // form is reached before the description/tabs, not after them.
+  const quickOrderHtml = `
+    <div class="quick-order" id="quick-order">
+      <div class="quick-order-title" id="qo-title">إتمام الطلب</div>
+
+      <div class="shipping-type-group">
+        <button class="shipping-type-btn active" id="qo-btn-home" data-type="home">🏠 توصيل للبيت</button>
+        <button class="shipping-type-btn" id="qo-btn-desk" data-type="desk">📦 مكتب التوصيل (ZR Express)</button>
+      </div>
+
+      <div class="cart-form-grid" id="qo-form-grid">
+        <div class="form-group full">
+          <label class="form-label" for="qo-field-name">الاسم الكامل *</label>
+          <input id="qo-field-name" class="cart-input" type="text" placeholder="أدخل اسمك الكامل" autocomplete="name">
+        </div>
+        <div class="form-group full">
+          <label class="form-label" for="qo-field-phone">رقم الهاتف *</label>
+          <input id="qo-field-phone" class="cart-input" type="tel" placeholder="0555 123 456" autocomplete="tel">
+        </div>
+        <div class="form-group full">
+          <label class="form-label" for="qo-field-wilaya">الولاية *</label>
+          <select id="qo-field-wilaya" class="cart-input cart-select">
+            <option value="">— اختر الولاية —</option>
+          </select>
+        </div>
+        <div class="form-group full home-only">
+          <label class="form-label" for="qo-field-baladia">البلدية *</label>
+          <select id="qo-field-baladia" class="cart-input cart-select">
+            <option value="">— اختر البلدية —</option>
+          </select>
+        </div>
+        <div class="form-group full desk-only">
+          <label class="form-label" for="qo-field-hub">مكتب التوصيل *</label>
+          <select id="qo-field-hub" class="cart-input cart-select">
+            <option value="">— اختر المكتب —</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="qo-form-error" class="form-error" style="display:none"></div>
+
+      <div class="quick-order-items" id="qo-order-items"></div>
+
+      <div class="quick-order-breakdown">
+        <div class="qo-row">
+          <span>المنتجات</span>
+          <span id="qo-subtotal-val">—</span>
+        </div>
+        <div class="qo-row">
+          <span>التوصيل</span>
+          <span id="qo-shipping-val">—</span>
+        </div>
+      </div>
+
+      <div class="quick-order-summary">
+        <span>الإجمالي</span>
+        <span id="qo-total-val">—</span>
+      </div>
+
+      <button class="cart-place-order-btn" id="qo-confirm-btn">تأكيد الطلب × ${_qty}</button>
+    </div>`;
+
   // Meta rows (origin, material, SKU)
   const metaRows = [
     product.origin   ? { key: 'المنشأ',  val: product.origin }   : null,
@@ -404,6 +468,7 @@ function _renderProductInfo() {
       </button>
     </div>
     ${availHtml}
+    ${quickOrderHtml}
     ${metaHtml}
     ${tabsHtml}
   `;
@@ -453,17 +518,84 @@ function _wireColorSelect() {
 }
 
 // ── Qty controls ──────────────────────────────────────────
-function _wireQtyControls() {
+// Before the product is in the cart, +/- just adjust the local "intended"
+// qty used whenever it does get added. Once a cart line for this exact
+// product/size/color exists (e.g. the customer already hit "أطلب الآن", or
+// "تأكيد الطلب" auto-added it — see _wireQuickOrder), +/- switch to editing
+// that real cart line instead, so the two controls never disagree.
+function _findMyCartItem() {
+  return getCartItems().find((i) => (
+    i.productId === product.id
+    && (i.selectedSize || null) === (_selectedSize || null)
+    && (i.selectedColor || null) === (_selectedColor || null)
+  ));
+}
+
+function _syncQtyUI() {
   const display = document.getElementById('qty-display');
+  if (display) display.textContent = _qty;
+  const confirmBtn = document.getElementById('qo-confirm-btn');
+  if (confirmBtn) confirmBtn.textContent = `تأكيد الطلب × ${_qty}`;
+}
 
-  document.getElementById('qty-minus')?.addEventListener('click', () => {
-    if (_qty > 1) { _qty--; if (display) display.textContent = _qty; }
+function _syncQtyFromCart() {
+  const item = _findMyCartItem();
+  if (item) _qty = item.qty;
+  _syncQtyUI();
+}
+
+function _setQtyButtonsDisabled(disabled) {
+  document.getElementById('qty-minus')?.toggleAttribute('disabled', disabled);
+  document.getElementById('qty-plus')?.toggleAttribute('disabled', disabled);
+}
+
+function _wireQtyControls() {
+  document.getElementById('qty-minus')?.addEventListener('click', async () => {
+    const existing = _findMyCartItem();
+    if (existing) {
+      if (existing.qty <= 1) return;
+      _setQtyButtonsDisabled(true);
+      await updateQty(existing.id, existing.qty - 1);
+      _refreshQuickOrderCart();
+      _setQtyButtonsDisabled(false);
+      return;
+    }
+    if (_qty > 1) { _qty--; _syncQtyUI(); _updateQuickOrderTotal(); }
   });
 
-  document.getElementById('qty-plus')?.addEventListener('click', () => {
+  document.getElementById('qty-plus')?.addEventListener('click', async () => {
+    const existing = _findMyCartItem();
+    if (existing) {
+      _setQtyButtonsDisabled(true);
+      await updateQty(existing.id, existing.qty + 1);
+      _refreshQuickOrderCart();
+      _setQtyButtonsDisabled(false);
+      return;
+    }
     _qty++;
-    if (display) display.textContent = _qty;
+    _syncQtyUI();
+    _updateQuickOrderTotal();
   });
+}
+
+// Shared by the "أطلب الآن" button and the checkout form's "تأكيد الطلب"
+// fallback add (see _wireQuickOrder) — both need the same size/color gate
+// before a line can go into the cart.
+function _requireVariantSelection() {
+  const needsSize  = (product.sizes || []).length > 0 && !_selectedSize;
+  const needsColor = (product.colors || []).length > 0 && !_selectedColor;
+
+  if (!needsSize && !needsColor) return true;
+
+  document.getElementById('size-option-section')?.classList.toggle('error', needsSize);
+  document.getElementById('color-option-section')?.classList.toggle('error', needsColor);
+
+  const missing = [needsSize && 'المقاس', needsColor && 'اللون'].filter(Boolean).join(' و');
+  showToast(`يُرجى اختيار ${missing} قبل إتمام الطلب.`);
+
+  document.getElementById(needsSize ? 'size-option-section' : 'color-option-section')
+    ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return false;
 }
 
 // ── Add to cart ───────────────────────────────────────────
@@ -479,25 +611,14 @@ function _wireAddToCart() {
       return;
     }
 
-    const needsSize  = (product.sizes || []).length > 0 && !_selectedSize;
-    const needsColor = (product.colors || []).length > 0 && !_selectedColor;
+    if (!_requireVariantSelection()) return;
 
-    if (needsSize || needsColor) {
-      document.getElementById('size-option-section')?.classList.toggle('error', needsSize);
-      document.getElementById('color-option-section')?.classList.toggle('error', needsColor);
-
-      const missing = [needsSize && 'المقاس', needsColor && 'اللون'].filter(Boolean).join(' و');
-      showToast(`يُرجى اختيار ${missing} قبل إتمام الطلب.`);
-
-      document.getElementById(needsSize ? 'size-option-section' : 'color-option-section')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
-
-    // Open the sheet right away — addToCart() is a real network round trip
-    // (ensure-cart + add-item), and making the tap wait on it is what used
-    // to show a multi-second "..." spinner before checkout even appeared.
-    _openQuickOrder({ pending: true });
+    // Mark the cart row as pending right away — addToCart() is a real
+    // network round trip (ensure-cart + add-item), and making the tap wait
+    // on it is what used to show a multi-second "..." spinner before the
+    // checkout form could update.
+    _setQuickOrderPending(true);
+    document.getElementById('quick-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     try {
       await addToCart(product.id, _qty, _selectedSize, _selectedColor);
@@ -505,7 +626,7 @@ function _wireAddToCart() {
       ttAddToCart({ id: product.id, name: product.name_ar, price, qty: _qty });
       _refreshQuickOrderCart();
     } catch {
-      _closeQuickOrder();
+      _setQuickOrderPending(false);
       showToast('تعذّرت الإضافة، يُرجى المحاولة مجدداً.');
     }
   });
@@ -520,7 +641,12 @@ let _lastCheckoutSignature = null;
 
 function _updateQuickOrderTotal() {
   const items = getCartItems();
-  const subtotal = items.reduce((s, i) => s + i.lineTotal, 0);
+  // Before this product is actually in the cart (fresh page load, or the
+  // customer is still adjusting pi-qty), fold in a price × qty preview so
+  // the breakdown reflects what confirming now would actually charge,
+  // instead of showing 0/— while the default qty is 1.
+  const previewTotal = _findMyCartItem() ? 0 : (parseFloat(product.price) || 0) * _qty;
+  const subtotal = items.reduce((s, i) => s + i.lineTotal, 0) + previewTotal;
   const shipping = calcShipping();
 
   const itemsEl = document.getElementById('qo-order-items');
@@ -550,22 +676,6 @@ function _updateQuickOrderTotal() {
   if (totalEl) totalEl.textContent = formatPrice(subtotal + shipping);
 }
 
-// `pending: true` opens the sheet before addToCart() has resolved, so the
-// tap-to-sheet transition isn't gated on a cart API round trip. The caller
-// follows up with _refreshQuickOrderCart() once the cart is confirmed.
-function _openQuickOrder({ pending = false } = {}) {
-  const drawer = document.getElementById('quick-order');
-  if (!drawer) return;
-
-  drawer.classList.add('open');
-  document.getElementById('qo-backdrop')?.classList.add('open');
-  document.body.classList.add('qo-locked');
-
-  _setQuickOrderPending(pending);
-
-  if (!pending) _refreshQuickOrderCart();
-}
-
 function _setQuickOrderPending(isPending) {
   const confirmBtn = document.getElementById('qo-confirm-btn');
   if (confirmBtn) confirmBtn.disabled = isPending;
@@ -582,6 +692,7 @@ function _setQuickOrderPending(isPending) {
 function _refreshQuickOrderCart() {
   _updateQuickOrderTotal();
   _setQuickOrderPending(false);
+  _syncQtyFromCart();
 
   const items = getCartItems();
   const total = items.reduce((s, i) => s + i.lineTotal, 0);
@@ -594,19 +705,9 @@ function _refreshQuickOrderCart() {
   }
 }
 
-function _closeQuickOrder() {
-  document.getElementById('quick-order')?.classList.remove('open');
-  document.getElementById('qo-backdrop')?.classList.remove('open');
-  document.body.classList.remove('qo-locked');
-}
-
 function _wireQuickOrder() {
-  document.getElementById('qo-close')?.addEventListener('click', _closeQuickOrder);
-  document.getElementById('qo-backdrop')?.addEventListener('click', _closeQuickOrder);
-
   // Lets the client drop a line they added by mistake (e.g. tapped "أطلب
-  // الآن" twice) without leaving the sheet. Closes the sheet if that was
-  // the last item left — nothing to check out anymore.
+  // الآن" twice) without losing their place on the page.
   document.getElementById('qo-order-items')?.addEventListener('click', async (e) => {
     const qtyBtn = e.target.closest('.qo-qty-btn');
     if (qtyBtn) {
@@ -637,12 +738,42 @@ function _wireQuickOrder() {
     _refreshQuickOrderCart();
 
     if (getCartItems().length === 0) {
-      _closeQuickOrder();
       showToast('تمت إزالة المنتج من السلة.');
     }
   });
 
-  document.getElementById('qo-confirm-btn')?.addEventListener('click', () => {
+  // Keeps pi-qty, the confirm button label and the breakdown correct once
+  // the cart actually loads (loadCart() runs async, after this wiring) and
+  // after any later cart change from elsewhere on the page (sticky bar,
+  // nav cart badge, ...) — e.g. a returning visitor whose cart already
+  // has this product.
+  onCartChange(() => { _syncQtyFromCart(); _updateQuickOrderTotal(); });
+
+  // _updateQuickOrderTotal() otherwise only runs once the customer picks a
+  // wilaya (it's wired as initOrderForm's onChange) — on a fresh page load
+  // the breakdown sat on its static "—" placeholders the whole time before
+  // that. Compute it once up front so it shows the qty-1 price right away.
+  _updateQuickOrderTotal();
+
+  document.getElementById('qo-confirm-btn')?.addEventListener('click', async () => {
+    // The checkout form is visible on the page before the customer ever
+    // taps "أطلب الآن" — scrolling straight down and hitting "تأكيد الطلب"
+    // used to fail with "لم يتم العثور على السلة" because no cart existed
+    // yet. Auto-add this product at qty 1 the first time that happens.
+    if (!_findMyCartItem()) {
+      if (!_requireVariantSelection()) return;
+
+      _setQuickOrderPending(true);
+      try {
+        await addToCart(product.id, 1, _selectedSize, _selectedColor);
+        _refreshQuickOrderCart();
+      } catch {
+        _setQuickOrderPending(false);
+        showToast('تعذّرت الإضافة، يُرجى المحاولة مجدداً.');
+        return;
+      }
+    }
+
     placeQuickOrder({
       cartId: getCartId(),
       onSuccess: (order) => {
@@ -659,7 +790,6 @@ function _wireQuickOrder() {
           total: parseFloat(order.grand_total_da ?? subtotal + calcShipping()),
         });
         clearCart();
-        _closeQuickOrder();
         // Gadget pages are a dead-end landing page — stay put instead of the classic /shop.html default.
         showThanksOverlay(order, product.category?.is_gadget ? window.location.href : undefined);
       },
@@ -677,26 +807,53 @@ function _wireStickyBar() {
 
   if (priceEl) priceEl.textContent = formatPrice(parseFloat(product.price) || 0);
 
+  // Checkout is inline on the page now (no modal) — the sticky bar just
+  // scrolls the customer down to the already-visible form.
   stickyBtn?.addEventListener('click', () => {
-    document.getElementById('atc-btn')?.click();
+    document.getElementById('quick-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  // Draw attention to the sticky CTA the first time it appears (3 finite
-  // pulses via CSS animation, then it stops on its own — see .pulse in
-  // product.css) without nagging on every scroll back into view.
-  let _pulseFired = false;
+  // Draw attention to the sticky CTA every time it scrolls into view (5
+  // finite pulses via CSS animation, then it stops on its own — see
+  // .pulse in product.css). IntersectionObserver only fires on each
+  // visibility-boundary crossing, so this re-triggers on every reveal
+  // without nagging continuously while the bar stays on screen.
   const observer = new IntersectionObserver(
     ([entry]) => {
       const show = !entry.isIntersecting;
       bar.classList.toggle('visible', show);
-      if (show && !_pulseFired) {
-        _pulseFired = true;
-        stickyBtn?.classList.add('pulse');
+      if (show && stickyBtn) {
+        // Re-adding the same class is a no-op for a running/finished CSS
+        // animation — force a reflow between remove and add so it restarts.
+        stickyBtn.classList.remove('pulse');
+        void stickyBtn.offsetWidth;
+        stickyBtn.classList.add('pulse');
       }
     },
     { threshold: 0 }
   );
   observer.observe(actions);
+
+  _wireFormGlow();
+}
+
+// Draws a finite (3-cycle) glow pulse around the inline checkout form the
+// first time it scrolls into view, nudging the customer to fill it in —
+// mirrors the sticky-bar pulse above instead of inventing a new pattern.
+function _wireFormGlow() {
+  const form = document.getElementById('quick-order');
+  if (!form) return;
+
+  const observer = new IntersectionObserver(
+    ([entry]) => {
+      if (entry.isIntersecting) {
+        form.classList.add('glow');
+        observer.disconnect();
+      }
+    },
+    { threshold: 0.4 }
+  );
+  observer.observe(form);
 }
 
 // ── Tab switching ─────────────────────────────────────────

@@ -145,7 +145,8 @@
         <div class="thumb-strip" id="thumb-strip"></div>
       </div>
 
-      <!-- Product Info (filled by product.js) -->
+      <!-- Product Info (filled by product.js — the inline checkout form is
+           rendered inside this, between availability and meta) -->
       <div class="product-info-col" id="product-info">
         <!-- SSR fallback visible before JS loads -->
         <div class="ssr-fallback">
@@ -180,78 +181,6 @@
   <div class="pi-sticky-bar" id="pi-sticky-bar">
     <span class="pi-sticky-price" id="pi-sticky-price"></span>
     <button class="pi-atc-btn" id="pi-sticky-btn">أطلب الآن</button>
-  </div>
-
-  <!-- Quick Order — mobile bottom sheet / desktop centered modal -->
-  <div class="quick-order-backdrop" id="qo-backdrop"></div>
-  <div class="quick-order" id="quick-order" role="dialog" aria-modal="true" aria-labelledby="qo-title">
-    <div class="quick-order-handle" aria-hidden="true"></div>
-    <button class="quick-order-close" id="qo-close" aria-label="إغلاق">×</button>
-    <div class="quick-order-title" id="qo-title">إتمام الطلب</div>
-
-    <div class="shipping-type-group">
-      <button class="shipping-type-btn active" id="qo-btn-home" data-type="home">🏠 توصيل للبيت</button>
-      <button class="shipping-type-btn" id="qo-btn-desk" data-type="desk">📦 مكتب التوصيل</button>
-    </div>
-
-    <div class="cart-form-grid" id="qo-form-grid">
-      <div class="form-group full">
-        <label class="form-label" for="qo-field-name">الاسم الكامل *</label>
-        <input id="qo-field-name" class="cart-input" type="text" placeholder="أدخل اسمك الكامل" autocomplete="name">
-      </div>
-      <div class="form-group full">
-        <label class="form-label" for="qo-field-phone">رقم الهاتف *</label>
-        <input id="qo-field-phone" class="cart-input" type="tel" placeholder="0555 123 456" autocomplete="tel">
-      </div>
-      <div class="form-group full">
-        <label class="form-label" for="qo-field-wilaya">الولاية *</label>
-        <select id="qo-field-wilaya" class="cart-input cart-select">
-          <option value="">— اختر الولاية —</option>
-        </select>
-      </div>
-      <div class="form-group full home-only">
-        <label class="form-label" for="qo-field-baladia">البلدية *</label>
-        <select id="qo-field-baladia" class="cart-input cart-select">
-          <option value="">— اختر البلدية —</option>
-        </select>
-      </div>
-      <div class="form-group full home-only">
-        <label class="form-label" for="qo-field-address">الحي / أقرب معلم (اختياري)</label>
-        <input id="qo-field-address" class="cart-input" type="text" placeholder="مثال: حي النصر، قرب المسجد الكبير" autocomplete="street-address">
-      </div>
-      <div class="form-group full desk-only">
-        <label class="form-label" for="qo-field-hub">مكتب التوصيل *</label>
-        <select id="qo-field-hub" class="cart-input cart-select">
-          <option value="">— اختر المكتب —</option>
-        </select>
-      </div>
-      <div class="form-group full">
-        <label class="form-label" for="qo-field-notes">ملاحظات (اختياري)</label>
-        <textarea id="qo-field-notes" class="cart-input" rows="2" placeholder="أي تعليمات خاصة للتوصيل…"></textarea>
-      </div>
-    </div>
-
-    <div id="qo-form-error" class="form-error" style="display:none"></div>
-
-    <div class="quick-order-items" id="qo-order-items"></div>
-
-    <div class="quick-order-breakdown">
-      <div class="qo-row">
-        <span>المنتجات</span>
-        <span id="qo-subtotal-val">—</span>
-      </div>
-      <div class="qo-row">
-        <span>التوصيل</span>
-        <span id="qo-shipping-val">—</span>
-      </div>
-    </div>
-
-    <div class="quick-order-summary">
-      <span>الإجمالي</span>
-      <span id="qo-total-val">—</span>
-    </div>
-
-    <button class="cart-place-order-btn" id="qo-confirm-btn">تأكيد الطلب</button>
   </div>
 
   <!-- Order Confirmed Overlay -->

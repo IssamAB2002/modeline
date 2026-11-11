@@ -1,8 +1,21 @@
+import re
 from decimal import Decimal
 
 from rest_framework import serializers
 
 from .models import Order, OrderItem
+
+# Algerian mobile numbers: 05/06/07 + 8 digits, with the leading 0 optionally
+# replaced by the country code (213 or +213). Covers the 3 forms customers
+# type: 0781612093 / 213781612093 / +213781612093.
+ALGERIA_PHONE_RE = re.compile(r"^(?:\+?213|0)[567]\d{8}$")
+
+
+def validate_algerian_phone(value):
+    cleaned = re.sub(r"[\s-]", "", value or "")
+    if not ALGERIA_PHONE_RE.match(cleaned):
+        raise serializers.ValidationError("يُرجى إدخال رقم هاتف صحيح (مثال: 0781612093).")
+    return value
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
@@ -52,7 +65,7 @@ class OrderCreateSerializer(serializers.Serializer):
         choices=Order.ShippingType.choices, default=Order.ShippingType.HOME
     )
     full_name = serializers.CharField(max_length=200)
-    phone = serializers.CharField(max_length=30)
+    phone = serializers.CharField(max_length=30, validators=[validate_algerian_phone])
     city = serializers.CharField(max_length=100, allow_blank=True, required=False, default="")
     baladia = serializers.CharField(max_length=100, allow_blank=True, required=False, default="")
     address_line = serializers.CharField(max_length=400, allow_blank=True, required=False, default="")
@@ -67,8 +80,6 @@ class OrderCreateSerializer(serializers.Serializer):
                 raise serializers.ValidationError({"city": "الولاية مطلوبة لتوصيل البيت."})
             if not data.get("baladia", "").strip():
                 raise serializers.ValidationError({"baladia": "البلدية مطلوبة لتوصيل البيت."})
-            if not data.get("address_line", "").strip():
-                raise serializers.ValidationError({"address_line": "العنوان مطلوب لتوصيل البيت."})
             if not data.get("wilaya_id"):
                 raise serializers.ValidationError({"wilaya_id": "الولاية مطلوبة لتوصيل البيت."})
             if not data.get("baladia_id"):

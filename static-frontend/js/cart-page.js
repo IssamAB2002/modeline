@@ -4,7 +4,7 @@ import { loadSettings } from './settings.js';
 import { initNav } from './nav.js';
 import { initFooter } from './footer.js';
 import { apiFetch } from './api.js';
-import { showToast, formatPrice } from './utils.js';
+import { showToast, formatPrice, isValidAlgerianPhone } from './utils.js';
 import { trackInitiateCheckout, trackPurchase } from './pixel.js';
 import { trackInitiateCheckout as ttInitiateCheckout, trackPurchase as ttPurchase } from './tiktok.js';
 
@@ -223,6 +223,7 @@ function _validate() {
 
   if (name.length < 2) return 'يُرجى إدخال الاسم الكامل (حرفان على الأقل).';
   if (!phone) return 'يُرجى إدخال رقم الهاتف.';
+  if (!isValidAlgerianPhone(phone)) return 'يُرجى إدخال رقم هاتف جزائري صحيح (مثال: 0781612093).';
   if (_shippingType === 'home') {
     if (!wilayaId) return 'يُرجى اختيار الولاية.';
     if (!baladiaId) return 'يُرجى اختيار البلدية.';

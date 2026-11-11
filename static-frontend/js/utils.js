@@ -20,6 +20,16 @@ export function renderStars(rating) {
   return '★'.repeat(r) + '☆'.repeat(5 - r);
 }
 
+// Algerian mobile numbers: 05/06/07 + 8 digits, optionally prefixed with
+// the country code instead of the leading 0 (213 or +213). Covers all 3
+// forms customers type: 0781612093 / 213781612093 / +213781612093.
+const ALGERIA_PHONE_RE = /^(?:\+?213|0)[567]\d{8}$/;
+
+export function isValidAlgerianPhone(phone) {
+  const cleaned = String(phone || '').replace(/[\s-]/g, '');
+  return ALGERIA_PHONE_RE.test(cleaned);
+}
+
 // Shows the global .toast element with a message, auto-hides after `ms`.
 export function showToast(msg, ms = 3000) {
   let el = document.getElementById('toast');

@@ -1,9 +1,9 @@
 // Quick-order module for the product page — mirrors the checkout logic in
 // cart-page.js (wilaya/baladia, validation, submit, thanks overlay) but
-// scoped to the "qo-" prefixed fields inside the #quick-order drawer.
+// scoped to the "qo-" prefixed fields inside the inline #quick-order form.
 import { API } from './config.js';
 import { apiFetch } from './api.js';
-import { formatPrice } from './utils.js';
+import { formatPrice, isValidAlgerianPhone } from './utils.js';
 
 let _wilayas = [];
 let _selectedWilaya = null;
@@ -124,6 +124,7 @@ function _validate() {
 
   if (name.length < 2) return 'يُرجى إدخال الاسم الكامل (حرفان على الأقل).';
   if (!phone) return 'يُرجى إدخال رقم الهاتف.';
+  if (!isValidAlgerianPhone(phone)) return 'يُرجى إدخال رقم هاتف جزائري صحيح (مثال: 0781612093).';
   if (_shippingType === 'home') {
     if (!wilayaId) return 'يُرجى اختيار الولاية.';
     if (!baladiaId) return 'يُرجى اختيار البلدية.';
@@ -172,14 +173,16 @@ export async function placeQuickOrder({ cartId, onSuccess }) {
     phone:         document.getElementById('qo-field-phone')?.value.trim() || '',
     city:          selectedWilayaName,
     baladia:       _shippingType === 'home' ? selectedBaladiaName : '',
-    address_line:  _shippingType === 'home' ? (document.getElementById('qo-field-address')?.value.trim() || '') : '',
-    notes:         document.getElementById('qo-field-notes')?.value.trim() || '',
     wilaya_id:     wilayaEl?.value ? parseInt(wilayaEl.value, 10) : null,
     baladia_id:    _shippingType === 'home' && baladiaEl?.value ? parseInt(baladiaEl.value, 10) : null,
     hub_id:        _shippingType === 'desk' && hubEl?.value ? parseInt(hubEl.value, 10) : null,
   };
 
   const btn = document.getElementById('qo-confirm-btn');
+  // Restore whatever label was showing before submit (e.g. "تأكيد الطلب ×
+  // 2") rather than a hardcoded string — product.js keeps that label in
+  // sync with the actual qty, and this function has no business knowing it.
+  const originalLabel = btn?.textContent;
   if (btn) { btn.disabled = true; btn.textContent = '...'; }
   _isSubmitting = true;
 
@@ -190,17 +193,17 @@ export async function placeQuickOrder({ cartId, onSuccess }) {
     if (!res.ok) {
       const msg = data?.detail || Object.values(data)?.[0]?.[0] || 'حدث خطأ، يُرجى المحاولة مجدداً.';
       if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; }
-      if (btn) { btn.disabled = false; btn.textContent = 'تأكيد الطلب'; }
+      if (btn) { btn.disabled = false; btn.textContent = originalLabel; }
       _isSubmitting = false;
       return;
     }
 
-    if (btn) { btn.disabled = false; btn.textContent = 'تأكيد الطلب'; }
+    if (btn) { btn.disabled = false; btn.textContent = originalLabel; }
     _isSubmitting = false;
     onSuccess(data);
   } catch {
     if (errEl) { errEl.textContent = 'حدث خطأ في الاتصال، يُرجى المحاولة مجدداً.'; errEl.style.display = 'block'; }
-    if (btn) { btn.disabled = false; btn.textContent = 'تأكيد الطلب'; }
+    if (btn) { btn.disabled = false; btn.textContent = originalLabel; }
     _isSubmitting = false;
   }
 }
@@ -228,7 +231,7 @@ export function showThanksOverlay(order, redirectUrl = '/shop.html') {
 
   if (overlay) { overlay.style.display = 'flex'; overlay.removeAttribute('aria-hidden'); }
 
-  const DURATION = 6000;
+  const DURATION = 4000;
   if (bar) {
     bar.style.transition = `transform ${DURATION}ms linear`;
     requestAnimationFrame(() => {

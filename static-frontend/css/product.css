@@ -864,77 +864,54 @@ span.thumb.thumb-video img {
 
 .pi-sticky-bar .pi-atc-btn { flex: 1; padding: 13px 18px; }
 
-/* Attention pulse — fires 3x when the sticky bar first appears, then
-   stops on its own (finite animation, no JS cleanup needed). transform-only
-   so it runs on the compositor thread with no layout/paint cost. */
+/* Attention pulse — fires a few cycles each time the sticky bar scrolls
+   into view, then stops on its own (finite animation, no JS cleanup
+   needed). Mostly transform so it stays on the compositor thread; the
+   shadow pulse costs paint but only runs for this short burst. */
 @keyframes pi-sticky-pulse {
-  0%, 100%  { transform: scale(1) translateX(0); }
-  10%, 30%  { transform: scale(1.04) translateX(-3px); }
-  20%, 40%  { transform: scale(1.04) translateX(3px); }
-  50%       { transform: scale(1.04) translateX(0); }
+  0%, 100%  { transform: scale(1) translateX(0);        box-shadow: 0 0 0 0 rgba(201, 162, 39, 0); }
+  10%, 30%  { transform: scale(1.06) translateX(-4px);   box-shadow: 0 0 0 5px rgba(201, 162, 39, 0.3); }
+  20%, 40%  { transform: scale(1.06) translateX(4px);    box-shadow: 0 0 0 5px rgba(201, 162, 39, 0.3); }
+  50%       { transform: scale(1.06) translateX(0);      box-shadow: 0 0 14px 4px rgba(201, 162, 39, 0.35); }
+  70%       { transform: scale(1);    box-shadow: 0 0 0 0 rgba(201, 162, 39, 0); }
 }
 
 .pi-sticky-bar .pi-atc-btn.pulse {
-  animation: pi-sticky-pulse 1.2s ease-in-out 3;
+  animation: pi-sticky-pulse 1.8s ease-in-out 5;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pi-sticky-bar .pi-atc-btn.pulse { animation: none; }
 }
 
-/* === QUICK ORDER — mobile bottom sheet / desktop centered modal === */
-.quick-order-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(28, 14, 4, 0.55);
-  z-index: 400;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.25s ease;
-}
-.quick-order-backdrop.open { opacity: 1; pointer-events: auto; }
-
+/* === QUICK ORDER — inline checkout card, always part of the page flow === */
+/* Rendered by product.js inside #product-info, between .pi-availability and
+   .pi-meta, so the checkout form sits in the middle of the info column
+   rather than after the whole thing. */
 .quick-order {
-  position: fixed;
-  z-index: 401;
   background: var(--cream);
   border: 1px solid var(--border);
+  border-radius: 16px;
   padding: 28px 24px;
-  overflow-y: auto;
-
-  /* Desktop default: centered modal */
-  top: 50%;
-  inset-inline-start: 50%;
-  width: min(440px, calc(100vw - 40px));
-  max-height: min(640px, calc(100vh - 80px));
-  transform: translate(-50%, -50%) scale(0.96);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.25s ease, transform 0.25s ease;
+  margin: 0 0 24px;
 }
 
-.quick-order.open {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translate(-50%, -50%) scale(1);
+/* Attention glow — fires once, the first time the form scrolls into view,
+   to nudge the customer toward filling it in. Finite (3 cycles, same
+   pattern as .pi-atc-btn.pulse above), shadow-only so it stays off the
+   layout/paint path, and it never re-triggers on later scrolls. */
+@keyframes qo-form-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(201, 162, 39, 0); }
+  50%      { box-shadow: 0 0 0 6px rgba(201, 162, 39, 0.18), 0 0 24px 4px rgba(201, 162, 39, 0.22); }
 }
 
-.quick-order-handle { display: none; }
-
-.quick-order-close {
-  position: absolute;
-  top: 14px;
-  inset-inline-end: 14px;
-  width: 32px;
-  height: 32px;
-  border: none;
-  background: none;
-  font-size: 22px;
-  line-height: 1;
-  color: var(--warm-gray);
-  cursor: pointer;
+.quick-order.glow {
+  animation: qo-form-glow 1.6s ease-in-out 3;
 }
-.quick-order-close:hover { color: var(--espresso); }
+
+@media (prefers-reduced-motion: reduce) {
+  .quick-order.glow { animation: none; }
+}
 
 .quick-order-title {
   font-family: 'IBM Plex Sans Arabic', sans-serif;
@@ -1058,38 +1035,11 @@ span.thumb.thumb-video img {
 }
 .quick-order-summary span:last-child { font-size: 18px; color: var(--bark); }
 
-body.qo-locked { overflow: hidden; }
-
-/* Mobile: bottom sheet replaces the centered modal, sticky bar activates */
 @media (max-width: 820px) {
   .pi-sticky-bar { display: flex; }
 
   /* Reserve space so the fixed sticky bar never covers the footer credit/copyright */
   #footer-container footer {
     padding-bottom: calc(90px + env(safe-area-inset-bottom));
-  }
-
-  .quick-order {
-    top: auto;
-    bottom: 0;
-    inset-inline: 0;
-    width: 100%;
-    max-height: 88vh;
-    border-inline: none;
-    border-bottom: none;
-    border-radius: 16px 16px 0 0;
-    padding-bottom: max(24px, env(safe-area-inset-bottom));
-    transform: translateY(100%);
-  }
-
-  .quick-order.open { transform: translateY(0); }
-
-  .quick-order-handle {
-    display: block;
-    width: 40px;
-    height: 4px;
-    background: var(--border);
-    border-radius: 2px;
-    margin: 0 auto 18px;
   }
 }
