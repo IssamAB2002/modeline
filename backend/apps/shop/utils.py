@@ -2,6 +2,7 @@ import io
 import os
 from urllib.parse import urlsplit
 
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.exceptions import ValidationError
 from PIL import Image, ImageOps
@@ -21,6 +22,55 @@ RESPONSIVE_WIDTHS = (320, 640, 1024)
 MAX_VIDEO_SIZE_MB = 80
 
 ALLOWED_EXTERNAL_IMAGE_EXTENSIONS = ("jpg", "jpeg", "png", "webp", "avif", "gif")
+
+# Safety-net TTL for the cached PDP HTML — signal-based invalidation (see
+# apps/shop/signals.py) handles the real-time case, so this only bounds how
+# stale a page can get if an invalidation path is ever missed.
+PDP_CACHE_TTL = 60 * 60 * 6
+
+
+def pdp_cache_key(product_id):
+    return f"pdp:html:{product_id}"
+
+
+# Safety-net TTL for cached DRF list/detail responses (Phase 3).
+API_CACHE_TTL = 60 * 60 * 6
+
+
+def product_detail_api_cache_key(product_id):
+    return f"api:products:detail:{product_id}"
+
+
+def _cache_version_key(name):
+    return f"cacheversion:{name}"
+
+
+def get_cache_version(name):
+    """Version counter for a group of list-view cache keys (e.g. all
+    `ProductListView` query-param combinations). Bumping it — instead of
+    deleting every individual `?category=...&featured=...` key — is what
+    lets a single admin write invalidate every combination at once without
+    enumerating them.
+    """
+    key = _cache_version_key(name)
+    version = cache.get(key)
+    if version is None:
+        version = 1
+        cache.set(key, version, timeout=None)
+    return version
+
+
+def bump_cache_version(name):
+    key = _cache_version_key(name)
+    try:
+        cache.incr(key)
+    except ValueError:
+        cache.set(key, 2, timeout=None)
+
+
+def list_cache_key(name, request):
+    version = get_cache_version(name)
+    return f"api:{name}:list:v{version}:{request.GET.urlencode()}"
 
 
 def validate_video_file_size(file):

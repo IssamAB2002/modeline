@@ -1,4 +1,10 @@
+from django.core.cache import cache
 from django.db import models
+
+# Safety-net TTL for the cached singletons below — save() deletes the key
+# immediately on every admin edit, so this only bounds staleness if an
+# invalidation is ever missed.
+SINGLETON_CACHE_TTL = 60 * 60 * 6
 
 
 class TrustStrip(models.Model):
@@ -164,13 +170,17 @@ class FrontSettings(models.Model):
     def save(self, *args, **kwargs):
         self.pk = 1
         super().save(*args, **kwargs)
+        cache.delete("singleton:front_settings")
 
     def delete(self, *args, **kwargs):
         pass
 
     @classmethod
     def load(cls):
-        obj, _ = cls.objects.get_or_create(pk=1)
+        obj = cache.get("singleton:front_settings")
+        if obj is None:
+            obj, _ = cls.objects.get_or_create(pk=1)
+            cache.set("singleton:front_settings", obj, SINGLETON_CACHE_TTL)
         return obj
 
 
@@ -197,11 +207,15 @@ class ContactInfo(models.Model):
     def save(self, *args, **kwargs):
         self.pk = 1
         super().save(*args, **kwargs)
+        cache.delete("singleton:contact_info")
 
     def delete(self, *args, **kwargs):
         pass
 
     @classmethod
     def load(cls):
-        obj, _ = cls.objects.get_or_create(pk=1)
+        obj = cache.get("singleton:contact_info")
+        if obj is None:
+            obj, _ = cls.objects.get_or_create(pk=1)
+            cache.set("singleton:contact_info", obj, SINGLETON_CACHE_TTL)
         return obj

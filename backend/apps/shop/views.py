@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Prefetch
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -13,6 +14,7 @@ from django.views.decorators.clickjacking import xframe_options_exempt
 from rest_framework import generics
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.pagination import PageNumberPagination
+from rest_framework.response import Response
 
 # (cached_mtime, cached_result) — invalidated when the manifest file changes on disk
 _vite_assets_cache = (None, None)
@@ -67,7 +69,44 @@ def _get_vite_assets():
 from apps.home.models import FrontSettings
 
 from .models import Baladia, Category, Hub, Product, ProductImage, ProductReview, Wilaya
-from .utils import get_responsive_sources
+from .utils import API_CACHE_TTL, PDP_CACHE_TTL, get_responsive_sources, list_cache_key, pdp_cache_key
+
+
+class CachedListMixin:
+    """Caches a `ListAPIView.list()` response's serialized data, keyed to a
+    version counter (see `utils.list_cache_key`) rather than the exact query
+    string so every `?category=...` combination can be invalidated at once.
+    """
+
+    cache_name = None
+
+    def list(self, request, *args, **kwargs):
+        key = list_cache_key(self.cache_name, request)
+        data = cache.get(key)
+        if data is not None:
+            return Response(data)
+        response = super().list(request, *args, **kwargs)
+        cache.set(key, response.data, API_CACHE_TTL)
+        return response
+
+
+class CachedRetrieveMixin:
+    """Caches a `RetrieveAPIView.retrieve()` response's serialized data by
+    the object's lookup value (one key per object — see
+    `utils.product_detail_api_cache_key`).
+    """
+
+    cache_name = None
+
+    def retrieve(self, request, *args, **kwargs):
+        lookup_value = kwargs[self.lookup_url_kwarg or self.lookup_field]
+        key = f"api:{self.cache_name}:detail:{lookup_value}"
+        data = cache.get(key)
+        if data is not None:
+            return Response(data)
+        response = super().retrieve(request, *args, **kwargs)
+        cache.set(key, response.data, API_CACHE_TTL)
+        return response
 from .serializers import (
     BaladiaSerializer,
     CategorySerializer,
@@ -85,14 +124,15 @@ class ProductPagePagination(PageNumberPagination):
     max_page_size = 48
 
 
-class CategoryListView(ListAPIView):
+class CategoryListView(CachedListMixin, ListAPIView):
     """GET /api/shop/categories/ — list all active categories."""
 
+    cache_name = "categories"
     serializer_class = CategorySerializer
     queryset = Category.objects.filter(is_active=True)
 
 
-class ProductListView(ListAPIView):
+class ProductListView(CachedListMixin, ListAPIView):
     """GET /api/shop/products/ — list active products with optional filters.
 
     Query params:
@@ -102,6 +142,7 @@ class ProductListView(ListAPIView):
       ?page_size=N       — override page size (max 48)
     """
 
+    cache_name = "products"
     serializer_class = ProductListSerializer
     pagination_class = ProductPagePagination
 
@@ -122,9 +163,10 @@ class ProductListView(ListAPIView):
         return response
 
 
-class ProductDetailView(RetrieveAPIView):
+class ProductDetailView(CachedRetrieveMixin, RetrieveAPIView):
     """GET /api/shop/products/<id>/ — single product with full detail."""
 
+    cache_name = "products"
     serializer_class = ProductDetailSerializer
     queryset = Product.objects.filter(is_active=True).select_related("category").prefetch_related(
         Prefetch("images", queryset=ProductImage.objects.select_related("color")),
@@ -137,16 +179,18 @@ class ProductDetailView(RetrieveAPIView):
         return response
 
 
-class WilayaListView(ListAPIView):
+class WilayaListView(CachedListMixin, ListAPIView):
     """GET /api/shop/wilayas/ — list all active wilayas with shipping prices."""
 
+    cache_name = "wilayas"
     serializer_class = WilayaSerializer
     queryset = Wilaya.objects.filter(is_active=True)
 
 
-class BaladiaListView(ListAPIView):
+class BaladiaListView(CachedListMixin, ListAPIView):
     """GET /api/shop/baladias/?wilaya_id=<id> — list baladias, optionally filtered by wilaya."""
 
+    cache_name = "baladias"
     serializer_class = BaladiaSerializer
 
     def get_queryset(self):
@@ -157,9 +201,10 @@ class BaladiaListView(ListAPIView):
         return qs
 
 
-class HubListView(ListAPIView):
+class HubListView(CachedListMixin, ListAPIView):
     """GET /api/shop/hubs/?wilaya_id=<id> — list pickup-point hubs, optionally filtered by wilaya."""
 
+    cache_name = "hubs"
     serializer_class = HubSerializer
 
     def get_queryset(self):
@@ -241,49 +286,55 @@ class ProductSSRView(View):
     """
 
     def get(self, request, pk):
-        product = get_object_or_404(Product, pk=pk, is_active=True)
+        cache_key = pdp_cache_key(pk)
+        html = cache.get(cache_key)
 
-        frontend_url = getattr(settings, "FRONTEND_URL", "").rstrip("/")
-        canonical_url = f"{frontend_url}/product/{product.pk}"
+        if html is None:
+            product = get_object_or_404(Product, pk=pk, is_active=True)
 
-        if product.image:
-            og_image = request.build_absolute_uri(product.image.url)
-        elif product.image_url:
-            og_image = product.image_url
-        else:
-            og_image = ""
+            frontend_url = getattr(settings, "FRONTEND_URL", "").rstrip("/")
+            canonical_url = f"{frontend_url}/product/{product.pk}"
 
-        if product.video:
-            og_video = request.build_absolute_uri(product.video.url)
-        else:
-            og_video = product.video_url
+            if product.image:
+                og_image = request.build_absolute_uri(product.image.url)
+            elif product.image_url:
+                og_image = product.image_url
+            else:
+                og_image = ""
 
-        if product.video_thumbnail:
-            og_video_thumbnail = request.build_absolute_uri(product.video_thumbnail.url)
-        else:
-            og_video_thumbnail = product.video_thumbnail_url
+            if product.video:
+                og_video = request.build_absolute_uri(product.video.url)
+            else:
+                og_video = product.video_url
 
-        og_image_sources = get_responsive_sources(product.image) if product.image else None
+            if product.video_thumbnail:
+                og_video_thumbnail = request.build_absolute_uri(product.video_thumbnail.url)
+            else:
+                og_video_thumbnail = product.video_thumbnail_url
 
-        serializer = ProductDetailSerializer(product, context={"request": request})
+            og_image_sources = get_responsive_sources(product.image) if product.image else None
 
-        is_gadget = bool(product.category and product.category.is_gadget)
-        template_name = "shop/product_gadget_ssr.html" if is_gadget else "shop/product_ssr.html"
+            serializer = ProductDetailSerializer(product, context={"request": request})
 
-        context = {
-            "product": product,
-            "og_image": og_image,
-            "og_image_webp_srcset": og_image_sources["webp_srcset"] if og_image_sources else "",
-            "og_image_fallback_srcset": og_image_sources["fallback_srcset"] if og_image_sources else "",
-            "og_video": og_video,
-            "og_video_thumbnail": og_video_thumbnail,
-            "og_url": canonical_url,
-            "product_data": serializer.data,
-        }
-        if is_gadget:
-            context["gadget_header_title"] = FrontSettings.load().gadget_header_title_ar
+            is_gadget = bool(product.category and product.category.is_gadget)
+            template_name = "shop/product_gadget_ssr.html" if is_gadget else "shop/product_ssr.html"
 
-        html = render_to_string(template_name, context)
+            context = {
+                "product": product,
+                "og_image": og_image,
+                "og_image_webp_srcset": og_image_sources["webp_srcset"] if og_image_sources else "",
+                "og_image_fallback_srcset": og_image_sources["fallback_srcset"] if og_image_sources else "",
+                "og_video": og_video,
+                "og_video_thumbnail": og_video_thumbnail,
+                "og_url": canonical_url,
+                "product_data": serializer.data,
+            }
+            if is_gadget:
+                context["gadget_header_title"] = FrontSettings.load().gadget_header_title_ar
+
+            html = render_to_string(template_name, context)
+            cache.set(cache_key, html, PDP_CACHE_TTL)
+
         response = HttpResponse(html, content_type="text/html; charset=utf-8")
         response['Cache-Control'] = 'public, max-age=60'
         response['Content-Security-Policy'] = (
