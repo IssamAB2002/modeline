@@ -17,6 +17,9 @@ services:
     image: redis:7-alpine
     container_name: modeline_redis
     restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
     networks: [internal]
 
   backend:
@@ -38,15 +41,18 @@ services:
              python manage.py collectstatic --noinput &&
              gunicorn backend.wsgi:application --bind 0.0.0.0:8000 --workers 3"
 
-  # Uncomment once Celery tasks exist in settings.py
-  # celery:
-  #   build: ./backend
-  #   container_name: modeline_celery
-  #   restart: unless-stopped
-  #   env_file: ./backend/.env.prod
-  #   depends_on: [db, redis]
-  #   networks: [internal]
-  #   command: celery -A config worker -l info
+  celery:
+    build: ./backend
+    container_name: modeline_celery
+    restart: unless-stopped
+    env_file: ./backend/.env.prod
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks: [internal]
+    command: celery -A backend worker -l info
 
   caddy:
     image: caddy:alpine
@@ -71,6 +77,7 @@ networks:
 
 volumes:
   pgdata:
+  redis_data:
   static_volume:
   media_volume:
   caddy_data:

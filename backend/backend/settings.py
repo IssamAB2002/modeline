@@ -180,10 +180,59 @@ CSRF_COOKIE_SECURE = env.bool('CSRF_COOKIE_SECURE', default=False)
 # Trust the X-Forwarded-Proto header set by the upstream Caddy proxy
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
-# Celery — broker/backend come from .env; leave celery service commented out in
-# docker-compose until tasks are wired up
+# Celery — broker/backend come from .env
 CELERY_BROKER_URL = env('CELERY_BROKER_URL', default='redis://localhost:6379/0')
 CELERY_RESULT_BACKEND = env('CELERY_RESULT_BACKEND', default='redis://localhost:6379/1')
+
+# Late ack: a job is only removed from the queue once it actually finishes —
+# if the worker dies mid-job (OOM, deploy, crash), the broker redelivers it
+# instead of silently dropping it. Needed for order writes (Phase 5) to
+# survive a worker crash without losing the order; safe for every task here
+# since each one (order creation, Meta CAPI) is idempotent on redelivery.
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+
+# How long the Redis broker waits for an ack before assuming the worker that
+# took a job is gone and redelivering it to another worker. Must be longer
+# than the slowest task can legitimately take (or a still-running task gets
+# duplicated), but short enough that a real crash recovers promptly — the
+# default of 1 hour is far too long for that. Env-overridable for testing.
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    'visibility_timeout': env.int('CELERY_VISIBILITY_TIMEOUT', default=1800),
+}
+
+# ── Caching (Redis) ──
+# Own logical DB (2), separate from Celery's broker (0) / result backend (1) —
+# a cache flush must never touch the task queue or vice versa.
+#
+# CACHE_ENABLED is a kill switch: flip it off in the env (no redeploy needed)
+# to fall back to DummyCache (every get() is a miss, every set() is a no-op)
+# if Redis-backed caching ever needs to be pulled in production.
+#
+# IGNORE_EXCEPTIONS (+ the logger below) means a Redis outage degrades every
+# cache.get()/set() call to a quiet DB-query fallback instead of a 500 —
+# failures are logged, not raised.
+CACHE_ENABLED = env.bool('CACHE_ENABLED', default=True)
+
+if CACHE_ENABLED:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django_redis.cache.RedisCache',
+            'LOCATION': env('REDIS_CACHE_URL', default='redis://localhost:6379/2'),
+            'OPTIONS': {
+                'CLIENT_CLASS': 'django_redis.client.DefaultClient',
+                'IGNORE_EXCEPTIONS': True,
+            },
+        }
+    }
+    DJANGO_REDIS_LOG_IGNORED_EXCEPTIONS = True
+    DJANGO_REDIS_IGNORED_EXCEPTIONS_LOGGER = 'django_redis.cache'
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.dummy.DummyCache',
+        }
+    }
 
 # ── ZR Express ──
 ZR_SECRET_KEY = env('ZR_SECRET_KEY', default='')
@@ -192,4 +241,10 @@ ZR_TENANT_ID = env('ZR_TENANT_ID', default='')
 # ── OG / Social sharing ──
 # Public-facing frontend origin — used to build canonical product URLs in OG pages
 FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:8080')
+
+# ── Meta Conversions API ──
+# Server-side Purchase events, deduped against the browser Pixel via a shared
+# event_id. Left blank disables sending (no-op), e.g. in local dev.
+META_PIXEL_ID = env('META_PIXEL_ID', default='')
+META_CAPI_ACCESS_TOKEN = env('META_CAPI_ACCESS_TOKEN', default='')
 
