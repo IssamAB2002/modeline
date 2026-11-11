@@ -16,6 +16,7 @@ client design imgs/
 caddy/
 backend/.env.local
 backend/.env.prod
+backend/scripts/
 ZR Express.json
 ZR_Express_rates.md
 ZR_Express_Territories.md
@@ -34,3 +35,4 @@ RAG_Implementation_Plan.md
 product-video-implementation-plan.md
 GADGET_PRODUCT_FEATURE.md
 ENHANCE_PROJECT_TEST_2.md
+REDIS_CACHING_PLAN.md
