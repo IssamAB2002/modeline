@@ -1,0 +1,36 @@
+/* Cascade order (lowest → highest priority):
+     theme   — Tailwind design tokens
+     legacy  — the ported static storefront CSS (app/styles/*.css)
+     utilities — Tailwind utility classes, for small layout helpers
+   Tailwind's preflight is deliberately NOT imported: the ported main.css
+   carries the brand's own reset (including `* { font-weight: 700 }`), and
+   preflight would change heading sizes, form-control borders, etc. */
+@layer theme, legacy, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@import "./styles/main.css" layer(legacy);
+@import "./styles/home.css" layer(legacy);
+@import "./styles/shop.css" layer(legacy);
+@import "./styles/about.css" layer(legacy);
+@import "./styles/contact.css" layer(legacy);
+@import "./styles/cart.css" layer(legacy);
+@import "./styles/product.css" layer(legacy);
+@import "./styles/product-gadget.css" layer(legacy);
+
+/* Tailwind colour tokens point at the ported variables, so utilities such
+   as `text-gold` follow the gadget palette override automatically. */
+@theme inline {
+  --color-gold: var(--gold);
+  --color-gold-light: var(--gold-light);
+  --color-gold-pale: var(--gold-pale);
+  --color-cream: var(--cream);
+  --color-parchment: var(--parchment);
+  --color-bark: var(--bark);
+  --color-espresso: var(--espresso);
+  --color-ink: var(--ink);
+  --color-warm-gray: var(--warm-gray);
+  --color-border: var(--border);
+  --font-arabic: var(--font-plex), Georgia, sans-serif;
+}
