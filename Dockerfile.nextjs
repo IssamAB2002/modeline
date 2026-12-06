@@ -7,8 +7,15 @@ RUN npm ci
 COPY frontend-nextjs/ ./
 ARG NEXT_PUBLIC_SITE_URL=https://modeline.store
 ARG NEXT_PUBLIC_DJANGO_API_PATH=/api
+# Private Django address for the /api rewrite (baked in at build, no default on
+# purpose: the build fails if it is missing) and the public Django origin that
+# /admin, /media and /static redirect to.
+ARG DJANGO_API_BASE_URL
+ARG DJANGO_PUBLIC_URL=https://api.modeline.store
 ENV NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
     NEXT_PUBLIC_DJANGO_API_PATH=$NEXT_PUBLIC_DJANGO_API_PATH \
+    DJANGO_API_BASE_URL=$DJANGO_API_BASE_URL \
+    DJANGO_PUBLIC_URL=$DJANGO_PUBLIC_URL \
     NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 

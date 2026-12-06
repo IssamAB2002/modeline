@@ -153,7 +153,11 @@ USE_TZ = True
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
-MEDIA_URL = '/media/'
+# In production set MEDIA_URL to the public API origin, e.g.
+# https://api.modeline.store/media/. Django then returns that absolute URL for
+# every image/video regardless of which host the request came in on (the
+# Next.js server calls Django over a private hostname the browser can't reach).
+MEDIA_URL = env('MEDIA_URL', default='/media/')
 MEDIA_ROOT = BASE_DIR / 'media'
 
 # Hash static filenames (e.g. main.a1b2c3.css) so WhiteNoise can mark them
