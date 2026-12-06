@@ -9,24 +9,21 @@
 :{$PORT} {
     encode gzip
 
-    @backend path /api/* /admin/* /product/* /static/* /media/*
-    handle @backend {
+    # Django APIs and files remain on the backend. Product pages are served by Next.js.
+    @django path /api /api/* /admin /admin/* /static /static/* /media /media/*
+    handle @django {
         reverse_proxy {$BACKEND_URL}
     }
 
-    # static-frontend's css/js/assets aren't content-hashed, so this can't be
-    # marked immutable — must-revalidate keeps a stale deploy from sticking
-    # past the cache window while still giving 30 days of fast repeat loads.
-    @assets path /css/* /js/* /assets/*
-    handle @assets {
-        root * /srv
-        header Cache-Control "public, max-age=2592000, must-revalidate"
-        file_server
+    # Django calls Next.js's /internal/* routes (cache refresh) over Railway's
+    # private network; they are never served to the public.
+    @internal path /internal /internal/*
+    handle @internal {
+        respond 404
     }
 
+    # The separate Next.js Railway service owns all public routes and assets.
     handle {
-        root * /srv
-        try_files {path} {path}.html /index.html
-        file_server
+        reverse_proxy {$NEXTJS_URL}
     }
 }

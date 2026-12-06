@@ -58,7 +58,11 @@ services:
     image: caddy:alpine
     container_name: modeline_caddy
     restart: unless-stopped
-    depends_on: [backend]
+    depends_on:
+      backend:
+        condition: service_started
+      nextjs:
+        condition: service_healthy
     ports:
       - "80:80"
       - "443:443"
@@ -69,6 +73,44 @@ services:
       - media_volume:/srv/media:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks: [internal]
+
+  nextjs:
+    build:
+      context: .
+      dockerfile: Dockerfile.nextjs
+      args:
+        NEXT_PUBLIC_SITE_URL: https://modeline.store
+        NEXT_PUBLIC_DJANGO_API_PATH: /api
+    container_name: modeline_nextjs
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      DJANGO_API_BASE_URL: http://backend:8000
+      NEXT_PUBLIC_SITE_URL: https://modeline.store
+      NEXT_PUBLIC_DJANGO_API_PATH: /api
+      # Pixel IDs, read at request time. Taken from the shell or the root .env
+      # when running compose; empty falls back to the defaults in
+      # frontend-nextjs/lib/pixel-config.js. Keep META_PIXEL_ID equal to the
+      # one in backend/.env.prod (Conversions API).
+      META_PIXEL_ID: ${META_PIXEL_ID:-}
+      TIKTOK_PIXEL_ID: ${TIKTOK_PIXEL_ID:-}
+      # Instant product-page refresh after admin saves. Must equal
+      # NEXTJS_REVALIDATE_SECRET in backend/.env.prod, which also needs
+      # NEXTJS_REVALIDATE_URL=http://nextjs:3000/internal/revalidate.
+      # Empty = off (pages still refresh within 60s).
+      REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
+    depends_on:
+      backend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     networks: [internal]
 
 networks:
