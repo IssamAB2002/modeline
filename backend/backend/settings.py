@@ -242,6 +242,16 @@ ZR_TENANT_ID = env('ZR_TENANT_ID', default='')
 # Public-facing frontend origin — used to build canonical product URLs in OG pages
 FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:8080')
 
+# ── Next.js instant refresh ──
+# After an admin save to a product, image, colour or category, Django asks
+# Next.js to drop its cached product pages (frontend-nextjs/app/internal/
+# revalidate/route.js). Use Next.js's INTERNAL address (compose:
+# http://nextjs:3000/internal/revalidate; Railway: its private-network host),
+# since Caddy blocks /internal/* publicly. The secret must equal Next.js's
+# REVALIDATE_SECRET. Either left blank = off; pages then refresh within 60s.
+NEXTJS_REVALIDATE_URL = env('NEXTJS_REVALIDATE_URL', default='')
+NEXTJS_REVALIDATE_SECRET = env('NEXTJS_REVALIDATE_SECRET', default='')
+
 # ── Meta Conversions API ──
 # Server-side Purchase events, deduped against the browser Pixel via a shared
 # event_id. Left blank disables sending (no-op), e.g. in local dev.
