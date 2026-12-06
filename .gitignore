@@ -1,5 +1,5 @@
-frontend-build/node_modules/
-/dist/
+frontend-nextjs/node_modules/
+frontend-nextjs/.next/
 backend/venv/
 backend/__pycache__/
 backend/**/__pycache__/
@@ -10,6 +10,7 @@ backend/staticfiles/
 .DS_Store
 .env
 .env.*
+!frontend-nextjs/.env.example
 PRE_DEPLOY_CHECKLIST.md
 client design imgs/
 .claude/
@@ -28,7 +29,6 @@ backend/.venv/
 test_create_zr_x_percel.http
 ZR_Express_hubs.md
 ZR_Express_Integration_Plan.md
-tiktok_pixel
 prompt.md
 modeline-description.md
 RAG_Implementation_Plan.md
@@ -36,3 +36,8 @@ product-video-implementation-plan.md
 GADGET_PRODUCT_FEATURE.md
 ENHANCE_PROJECT_TEST_2.md
 REDIS_CACHING_PLAN.md
+PRE_DEPLOY_PLAN.md
+IMPLEMENTATION_PLAN_NEXTJS.md
+PHASE_0_DISCOVERY_REPORT.md
+PROJECT_OVERVIEW.md
+NEXTJS_DESIGN_PARITY_PLAN.md
