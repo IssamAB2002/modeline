@@ -10,8 +10,14 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
+import mimetypes
+
 import environ
 from pathlib import Path
+
+# The slim production image has no system MIME table entry for WebP, so media
+# files went out as application/octet-stream.
+mimetypes.add_type("image/webp", ".webp")
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent

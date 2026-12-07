@@ -33,6 +33,11 @@ module.exports = (phase) => {
 
   return {
     output: "standalone",
+    // Put the CSS in the HTML instead of render-blocking <link> requests.
+    // Trade-off: first paint is faster, but the CSS is no longer cached and Next
+    // includes it twice, so the compressed product page grew from about 10 KB to
+    // 54 KB. Re-measure if the stylesheets grow; set to false to undo.
+    experimental: { inlineCss: true },
     // Django routes end in "/". Next's default trailing-slash redirect would strip it
     // (/api/shop/wilayas/ -> /api/shop/wilayas) before the /api rewrite below.
     skipTrailingSlashRedirect: true,

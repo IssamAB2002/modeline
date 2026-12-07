@@ -194,7 +194,7 @@ export function ProductGallery({ slides, index, onIndex, badge }) {
                 onClick={() => go(i)}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(i); } }}
               >
-                {slide.poster && <img src={slide.poster} alt="" loading="lazy" />}
+                {slide.poster && <img src={slide.poster} alt="" loading="lazy" fetchPriority="low" />}
                 <span className="thumb-play-icon" aria-hidden="true">▶</span>
               </span>
             );
@@ -207,6 +207,9 @@ export function ProductGallery({ slides, index, onIndex, badge }) {
               src={src}
               alt={slide.alt}
               loading="lazy"
+              // Near the fold, so "lazy" alone still fetches them during the
+              // main photo's download. Low priority lets the photo go first.
+              fetchPriority="low"
               role="button"
               tabIndex={0}
               aria-label={label}

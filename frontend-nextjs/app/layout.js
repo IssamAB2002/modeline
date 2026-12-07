@@ -1,3 +1,4 @@
+import { preconnect } from "react-dom";
 import { CartSync } from "@/components/cart-sync";
 import { Pixels } from "@/components/pixels";
 import { ToastProvider } from "@/components/toast";
@@ -15,7 +16,14 @@ export const metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://modeline.store"),
 };
 
+// Product images and videos are served by Django on its own domain.
+const mediaOrigin = process.env.DJANGO_PUBLIC_URL || "https://api.modeline.store";
+
 export default function RootLayout({ children }) {
+  // Open that connection while the HTML is still loading, not when the first
+  // <img> is found.
+  preconnect(mediaOrigin);
+
   return (
     // data-scroll-behavior: main.css sets `scroll-behavior: smooth` on <html>; this
     // lets Next turn it off during route changes so navigation doesn't animate.
