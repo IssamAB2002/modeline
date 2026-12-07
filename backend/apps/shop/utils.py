@@ -11,11 +11,18 @@ from PIL import Image, ImageOps
 # screen while cutting typical 12MP phone photos (4000px+) down to a sane size.
 MAX_IMAGE_DIMENSION = 1600
 JPEG_QUALITY = 82
-WEBP_QUALITY = 80
+WEBP_QUALITY = 75
 
-# Narrower widths generated alongside the main upload so templates/JS can ship
-# a `srcset` instead of always downloading the full 1600px version.
-RESPONSIVE_WIDTHS = (320, 640, 1024)
+# Narrower WebP widths generated alongside the main upload so templates/JS can
+# ship a `srcset` instead of always downloading the full 1600px version.
+# 160 = gallery thumbnails; 720 = a phone's main photo (about 380 CSS px at
+# 1.75-2x). A change here needs the admin "optimize images" tool run again.
+RESPONSIVE_WIDTHS = (160, 320, 720, 1024)
+
+# Link-preview image (Facebook, WhatsApp): the whole photo on a square canvas,
+# so a tall garment photo is padded instead of cropped.
+SHARE_SIZE = 1080
+SHARE_BACKGROUND = (250, 246, 238)  # --cream
 
 # Uploaded product videos aren't transcoded, so cap the raw file size to keep
 # storage and page load reasonable.
@@ -93,10 +100,20 @@ def validate_external_image_url(url):
         raise ValidationError("صيغة الصورة غير مدعومة في الرابط الخارجي.")
 
 
+def has_transparency(img):
+    """True only if some pixel is actually see-through, not merely because the
+    file has an alpha channel (many opaque phone exports do)."""
+    if img.mode not in ("RGBA", "LA", "PA") and "transparency" not in img.info:
+        return False
+    return img.convert("RGBA").getchannel("A").getextrema()[0] < 255
+
+
 def optimize_image_file(file, max_dimension=MAX_IMAGE_DIMENSION, quality=JPEG_QUALITY):
     """Resize + recompress an uploaded image to keep product photos fast to
-    download. Returns a ContentFile to replace the original, or None if the
-    file can't be read as an image (left untouched in that case).
+    download. Opaque images become JPEG (a photo saved as PNG is about ten
+    times bigger); images with transparency stay PNG. Returns a ContentFile to
+    replace the original, or None if the file can't be read as an image or
+    would not get smaller (left untouched in that case).
     """
     try:
         file.seek(0, os.SEEK_END)
@@ -107,15 +124,11 @@ def optimize_image_file(file, max_dimension=MAX_IMAGE_DIMENSION, quality=JPEG_QU
     except Exception:
         return None
 
-    # Capture the format before any transform — operations like
-    # exif_transpose() return a new Image with .format reset to None.
-    is_png = (img.format or "").upper() == "PNG"
-    fmt = "PNG" if is_png else "JPEG"
-
     # Respects camera orientation tags (common on phone photos) then drops
     # the EXIF block itself, which can otherwise account for many KB.
     img = ImageOps.exif_transpose(img)
 
+    fmt = "PNG" if has_transparency(img) else "JPEG"
     if fmt == "JPEG" and img.mode not in ("RGB", "L"):
         img = img.convert("RGB")
 
@@ -142,60 +155,89 @@ def optimize_image_file(file, max_dimension=MAX_IMAGE_DIMENSION, quality=JPEG_QU
     return ContentFile(buffer.read(), name=new_name)
 
 
-def _save_variant(storage, name, image, fmt, quality=None):
+def _save_variant(storage, name, image, fmt, quality):
+    """Write a derived file, replacing any old one only after the new bytes
+    are fully on disk, so a full volume or a crash never loses a file."""
     buffer = io.BytesIO()
-    save_kwargs = {"optimize": True}
-    if quality is not None:
-        save_kwargs["quality"] = quality
-    image.save(buffer, format=fmt, **save_kwargs)
-    buffer.seek(0)
-    if storage.exists(name):
-        storage.delete(name)
-    storage.save(name, ContentFile(buffer.read()))
+    image.save(buffer, format=fmt, quality=quality, optimize=True)
+    path = storage.path(name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temp_path = f"{path}.tmp"
+    try:
+        with open(temp_path, "wb") as fh:
+            fh.write(buffer.getvalue())
+        os.replace(temp_path, path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
 
 
-def generate_responsive_variants(field_file, widths=RESPONSIVE_WIDTHS):
-    """Create WebP (+ smaller JPEG/PNG) siblings of an already-saved image
-    field so templates/JS can build a `srcset`. Writes directly to storage
-    next to the main file, named `<base>-<width>w.<ext>`, plus a full-size
-    `<base>.webp`. Best-effort: failures are swallowed so a bad/missing file
-    never breaks the save() that triggered this.
+def variant_names(name, width, share=False):
+    """The derived files a stored image of this pixel width should have."""
+    base, _ext = os.path.splitext(name)
+    names = [f"{base}.webp"]
+    names += [f"{base}-{w}w.webp" for w in RESPONSIVE_WIDTHS if w < width]
+    if share:
+        names.append(f"{base}-share.jpg")
+    return names
+
+
+def share_image_name(name):
+    return f"{os.path.splitext(name)[0]}-share.jpg"
+
+
+def generate_responsive_variants(field_file, share=False):
+    """Create the WebP siblings of an already-saved image field so templates/JS
+    can build a `srcset` (`<base>-<width>w.webp` plus a full-size
+    `<base>.webp`), and with `share` the square link-preview JPEG. Best-effort:
+    a failure never breaks the save() that triggered this; it is returned as a
+    list of messages for callers that report it.
     """
     if not field_file or not field_file.name:
-        return
+        return []
+    storage = field_file.storage
     try:
-        with field_file.storage.open(field_file.name, "rb") as fh:
+        with storage.open(field_file.name, "rb") as fh:
             img = Image.open(fh)
             img.load()
-    except Exception:
-        return
+    except Exception as exc:
+        return [f"{field_file.name}: {exc}"]
 
-    is_png = (img.format or "").upper() == "PNG"
-    jpeg_fmt = "PNG" if is_png else "JPEG"
-    jpeg_ext = "png" if is_png else "jpg"
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA" if has_transparency(img) else "RGB")
 
-    storage = field_file.storage
     base, _ext = os.path.splitext(field_file.name)
-    original_width = img.size[0]
+    original_width, original_height = img.size
+    errors = []
 
-    try:
-        _save_variant(storage, f"{base}.webp", img, "WEBP", WEBP_QUALITY)
-    except Exception:
-        pass
+    def write(name, make_image, fmt, quality):
+        # A master that is itself WebP must not be re-encoded over itself.
+        if name == field_file.name:
+            return
+        try:
+            _save_variant(storage, name, make_image(), fmt, quality)
+        except Exception as exc:
+            errors.append(f"{name}: {exc}")
 
-    for width in widths:
+    write(f"{base}.webp", lambda: img, "WEBP", WEBP_QUALITY)
+
+    for width in RESPONSIVE_WIDTHS:
         if width >= original_width:
             continue
-        ratio = width / float(original_width)
-        height = max(1, round(img.size[1] * ratio))
-        resized = img.resize((width, height), Image.LANCZOS)
-        scaled = resized if resized.mode in ("RGB", "L", "RGBA") else resized.convert("RGB")
-        try:
-            _save_variant(storage, f"{base}-{width}w.webp", scaled, "WEBP", WEBP_QUALITY)
-            jpeg_src = scaled if jpeg_fmt == "PNG" or scaled.mode in ("RGB", "L") else scaled.convert("RGB")
-            _save_variant(storage, f"{base}-{width}w.{jpeg_ext}", jpeg_src, jpeg_fmt, JPEG_QUALITY if jpeg_fmt == "JPEG" else None)
-        except Exception:
-            continue
+        height = max(1, round(original_height * width / original_width))
+        write(f"{base}-{width}w.webp", lambda: img.resize((width, height), Image.LANCZOS), "WEBP", WEBP_QUALITY)
+
+    if share:
+        def square():
+            canvas = Image.new("RGB", (SHARE_SIZE, SHARE_SIZE), SHARE_BACKGROUND)
+            fitted = ImageOps.contain(img.convert("RGBA"), (SHARE_SIZE, SHARE_SIZE), Image.LANCZOS)
+            offset = ((SHARE_SIZE - fitted.width) // 2, (SHARE_SIZE - fitted.height) // 2)
+            canvas.paste(fitted, offset, fitted)
+            return canvas
+
+        write(share_image_name(field_file.name), square, "JPEG", JPEG_QUALITY)
+
+    return errors
 
 
 def get_webp_url(field_file):
@@ -228,22 +270,20 @@ def get_responsive_sources(field_file, widths=RESPONSIVE_WIDTHS):
     """Return {"webp_srcset", "fallback_srcset"} for an image field's
     generated variants, checking storage so a missing/ungenerated variant is
     silently skipped instead of producing a 404 in the `srcset`.
+
+    `fallback_srcset` is always empty: resized JPEG/PNG copies served only
+    browsers without WebP, which then get the full-size original instead.
     """
     if not field_file or not field_file.name:
         return None
     storage = field_file.storage
-    base, ext = os.path.splitext(field_file.name)
-    fallback_ext = ext.lstrip(".") or "jpg"
+    base, _ext = os.path.splitext(field_file.name)
 
     webp_entries = []
-    fallback_entries = []
     for width in widths:
         webp_name = f"{base}-{width}w.webp"
-        fallback_name = f"{base}-{width}w.{fallback_ext}"
         if storage.exists(webp_name):
             webp_entries.append(f"{storage.url(webp_name)} {width}w")
-        if storage.exists(fallback_name):
-            fallback_entries.append(f"{storage.url(fallback_name)} {width}w")
 
     full_webp = f"{base}.webp"
     if storage.exists(full_webp):
@@ -255,9 +295,6 @@ def get_responsive_sources(field_file, widths=RESPONSIVE_WIDTHS):
         full_width = _image_width(storage, full_webp) or MAX_IMAGE_DIMENSION
         webp_entries.append(f"{storage.url(full_webp)} {full_width}w")
 
-    if not webp_entries and not fallback_entries:
+    if not webp_entries:
         return None
-    return {
-        "webp_srcset": ", ".join(webp_entries) if webp_entries else "",
-        "fallback_srcset": ", ".join(fallback_entries) if fallback_entries else "",
-    }
+    return {"webp_srcset": ", ".join(webp_entries), "fallback_srcset": ""}

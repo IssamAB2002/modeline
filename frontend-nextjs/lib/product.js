@@ -11,7 +11,8 @@ export const AVAILABILITY = {
   discontinued: { dot: "out", label: "غير متوفر" },
 };
 
-export const GALLERY_SIZES = "(min-width: 900px) 600px, 100vw";
+// Matches .product-layout: one column (16px side padding) up to 820px, then two.
+export const GALLERY_SIZES = "(min-width: 821px) 512px, calc(100vw - 32px)";
 
 /** Badge key ("sale", …) or null. */
 export function productBadge(product) {

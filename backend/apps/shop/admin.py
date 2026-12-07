@@ -1,10 +1,15 @@
 import io
 
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
+from django.shortcuts import redirect
+from django.template.response import TemplateResponse
+from django.urls import path
 from django.utils.html import format_html
 
+from . import image_maintenance
 from .models import Baladia, Category, Hub, Product, ProductColor, ProductImage, ProductReview, ProductSize, Wilaya
 
 
@@ -321,6 +326,49 @@ class ProductAdmin(admin.ModelAdmin):
     )
 
     inlines = [ProductSizeInline, ProductColorInline, ProductImageInline]
+
+    def get_urls(self):
+        return [
+            path(
+                "optimize-images/",
+                self.admin_site.admin_view(self.optimize_images_view),
+                name="shop_product_optimize_images",
+            ),
+        ] + super().get_urls()
+
+    def optimize_images_view(self, request):
+        """Superuser page: optimize old uploads in batches, then delete unused
+        files after showing the list. See image_maintenance.py."""
+        if not request.user.is_superuser:
+            raise PermissionDenied
+
+        if request.method == "POST":
+            action = request.POST.get("action")
+            if action == "optimize":
+                # Under gunicorn's 30-second request timeout.
+                done, remaining, errors = image_maintenance.optimize(time_budget=15)
+                self.message_user(request, f"تم تحسين {done} صورة. المتبقي: {remaining}.")
+                for error in errors[:10]:
+                    self.message_user(request, error, level=messages.ERROR)
+            elif action == "delete":
+                try:
+                    count, freed = image_maintenance.delete_orphans()
+                except RuntimeError as exc:
+                    self.message_user(request, str(exc), level=messages.ERROR)
+                else:
+                    self.message_user(request, f"حُذف {count} ملف ({freed / 1024 / 1024:.1f} MB).")
+            return redirect("admin:shop_product_optimize_images")
+
+        pending, broken = image_maintenance.scan()
+        orphans = [] if pending else image_maintenance.find_orphans()
+        return TemplateResponse(request, "admin/shop/optimize_images.html", {
+            **self.admin_site.each_context(request),
+            "title": "تحسين صور المتجر",
+            "pending": pending,
+            "broken": broken,
+            "orphans": orphans,
+            "orphans_size": sum(size for _name, size in orphans),
+        })
 
     @admin.display(description="السعر القديم")
     def old_price_display(self, obj):

@@ -39,7 +39,10 @@ export async function generateMetadata({ params }) {
   try { product = await getProduct(id); } catch (error) {
     return { title: { absolute: error?.status === 404 ? "المنتج غير موجود — Modeline" : "Modeline" } };
   }
-  const image = product.image_url || product.images?.[0]?.url;
+  // The square share image has a known size; the fallback is the raw photo,
+  // whose size we don't know, so none is declared for it.
+  const image = product.share_image_url || product.image_url || product.images?.[0]?.url;
+  const imageSize = product.share_image_url ? { width: 1080, height: 1080 } : {};
   const url = `${origin}/product/${product.id}`;
   const availability = ["in_stock", "low_stock"].includes(product.availability) ? "in stock" : "out of stock";
   return {
@@ -47,7 +50,7 @@ export async function generateMetadata({ params }) {
     description: product.short_description_ar || product.name_ar,
     alternates: { canonical: url },
     openGraph: { type: "website", locale: "ar_DZ", siteName: "Modeline", title: product.name_ar,
-      description: product.short_description_ar || product.name_ar, url, images: image ? [{ url: image, alt: product.name_ar, width: 1200, height: 630 }] : [],
+      description: product.short_description_ar || product.name_ar, url, images: image ? [{ url: image, alt: product.name_ar, ...imageSize }] : [],
       videos: product.video_url ? [{ url: product.video_url, type: "video/mp4" }] : [] },
     twitter: { card: "summary_large_image", title: product.name_ar,
       description: product.short_description_ar || product.name_ar, images: image ? [image] : [] },

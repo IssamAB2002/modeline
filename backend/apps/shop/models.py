@@ -315,7 +315,7 @@ class Product(TimeStampedModel):
                 self.video_thumbnail.save(optimized.name, optimized, save=False)
         super().save(*args, **kwargs)
         if image_changed:
-            generate_responsive_variants(self.image)
+            generate_responsive_variants(self.image, share=True)
         if thumb_changed:
             generate_responsive_variants(self.video_thumbnail)
 

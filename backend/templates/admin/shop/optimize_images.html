@@ -1,0 +1,46 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<div style="max-width: 760px;">
+  <h2>١. تحسين الصور</h2>
+  <p>ينشئ نسخاً أخف من الصور وصورة المشاركة على فيسبوك. <strong>لا يحذف أي ملف.</strong></p>
+  <p>صور بانتظار التحسين: <strong>{{ pending|length }}</strong></p>
+  {% if pending %}
+    <details><summary>عرض الملفات</summary>
+      <ul dir="ltr">{% for item in pending %}<li>{{ item.4 }}</li>{% endfor %}</ul>
+    </details>
+    <form method="post" onsubmit="this.querySelector('button').disabled = true;">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="optimize">
+      <button type="submit" class="button default">تحسين الدفعة التالية (حوالي 15 ثانية)</button>
+    </form>
+  {% else %}
+    <p>✅ كل الصور محسّنة.</p>
+  {% endif %}
+
+  {% if broken %}
+    <p>⚠️ ملفات مفقودة أو تالفة (أعد رفعها من صفحة المنتج):</p>
+    <ul dir="ltr">{% for name in broken %}<li>{{ name }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  <hr>
+
+  <h2>٢. حذف الملفات غير المستعملة</h2>
+  <p>ملفات لا يستعملها أي منتج أو صفحة. <strong>الحذف نهائي</strong>، فتأكد من وجود نسخة احتياطية.</p>
+  {% if pending %}
+    <p>🔒 أكمل تحسين الصور أولاً.</p>
+  {% elif orphans %}
+    <p>العدد: <strong>{{ orphans|length }}</strong> — الحجم: <strong>{{ orphans_size|filesizeformat }}</strong></p>
+    <details><summary>عرض الملفات التي ستُحذف</summary>
+      <ul dir="ltr">{% for name, size in orphans %}<li>{{ name }} ({{ size|filesizeformat }})</li>{% endfor %}</ul>
+    </details>
+    <form method="post" onsubmit="return confirm('حذف {{ orphans|length }} ملف نهائياً؟');">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="delete">
+      <button type="submit" class="button" style="background:#ba2121;color:#fff;">حذف نهائي</button>
+    </form>
+  {% else %}
+    <p>✅ لا توجد ملفات للحذف.</p>
+  {% endif %}
+</div>
+{% endblock %}

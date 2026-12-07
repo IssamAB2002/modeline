@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from .models import Baladia, Category, Hub, Product, ProductColor, ProductImage, ProductReview, ProductSize, Wilaya
-from .utils import get_responsive_sources, get_webp_url
+from .utils import get_responsive_sources, get_webp_url, share_image_name
 
 
 def _absolutize_srcset(request, srcset):
@@ -160,6 +160,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     image_webp_url = serializers.SerializerMethodField()
     image_webp_srcset = serializers.SerializerMethodField()
     image_fallback_srcset = serializers.SerializerMethodField()
+    share_image_url = serializers.SerializerMethodField()
     video_url = serializers.SerializerMethodField()
     video_thumbnail_url = serializers.SerializerMethodField()
 
@@ -185,6 +186,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "image_webp_url",
             "image_webp_srcset",
             "image_fallback_srcset",
+            "share_image_url",
             "images",
             "video_url",
             "video_thumbnail_url",
@@ -227,6 +229,17 @@ class ProductDetailSerializer(serializers.ModelSerializer):
         if not sources or not sources["fallback_srcset"]:
             return None
         return _absolutize_srcset(self.context.get("request"), sources["fallback_srcset"])
+
+    def get_share_image_url(self, obj):
+        """Square link-preview JPEG, or None until it has been generated."""
+        if not obj.image:
+            return None
+        name = share_image_name(obj.image.name)
+        if not obj.image.storage.exists(name):
+            return None
+        url = obj.image.storage.url(name)
+        request = self.context.get("request")
+        return request.build_absolute_uri(url) if request else url
 
     def get_video_url(self, obj):
         request = self.context.get("request")
