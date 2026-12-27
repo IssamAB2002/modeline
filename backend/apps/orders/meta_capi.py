@@ -45,9 +45,12 @@ def send_purchase_event(order, *, client_ip, user_agent, fbp, fbc):
 
     user_data = {
         "ph": [_sha256(_normalize_phone(order.phone))],
-        "client_ip_address": client_ip,
-        "client_user_agent": user_agent,
     }
+    # Left out when unknown (orders converted from a draft may lack them).
+    if client_ip:
+        user_data["client_ip_address"] = client_ip
+    if user_agent:
+        user_data["client_user_agent"] = user_agent
     if fbp:
         user_data["fbp"] = fbp
     if fbc:

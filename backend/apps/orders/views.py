@@ -3,16 +3,24 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.generics import RetrieveAPIView
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from apps.cart.models import Cart
 from apps.shop.models import Baladia, Hub, Wilaya
 
+from .drafts import clear_drafts, save_draft
 from .models import THANKS_MESSAGE_CACHE_KEY, Order, ThanksMessage, generate_order_number
 from .tasks import create_order_task
-from .serializers import OrderCreateSerializer, OrderSerializer
+from .serializers import DraftOrderSerializer, OrderCreateSerializer, OrderSerializer
 
 THANKS_MESSAGE_CACHE_TTL = 60 * 60 * 6
+
+
+def _client_ip(request):
+    forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    return (forwarded_for.split(",")[0].strip() if forwarded_for
+            else request.META.get("REMOTE_ADDR", ""))
 
 
 class OrderCreateView(APIView):
@@ -98,9 +106,7 @@ class OrderCreateView(APIView):
             for item in cart_items
         ]
 
-        forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR", "")
-        client_ip = (forwarded_for.split(",")[0].strip() if forwarded_for
-                     else request.META.get("REMOTE_ADDR", ""))
+        client_ip = _client_ip(request)
 
         create_order_task.delay(
             cart.id, order_number, order_fields, items,
@@ -109,6 +115,7 @@ class OrderCreateView(APIView):
             request.COOKIES.get("_fbp"),
             request.COOKIES.get("_fbc"),
         )
+        clear_drafts(cart.session_key, data["phone"])
 
         return Response(
             {
@@ -128,6 +135,28 @@ class OrderCreateView(APIView):
             },
             status=status.HTTP_202_ACCEPTED,
         )
+
+
+class DraftOrderThrottle(AnonRateThrottle):
+    scope = "draft_order"
+    rate = "30/min"
+
+
+class DraftOrderView(APIView):
+    """POST /api/orders/draft/ → remember a half-filled checkout. Returns nothing."""
+
+    throttle_classes = [DraftOrderThrottle]
+
+    def post(self, request):
+        serializer = DraftOrderSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        save_draft(serializer.validated_data, {
+            "client_ip": _client_ip(request)[:45],
+            "user_agent": request.META.get("HTTP_USER_AGENT", ""),
+            "fbp": request.COOKIES.get("_fbp", "")[:255],
+            "fbc": request.COOKIES.get("_fbc", "")[:500],
+        })
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class OrderDetailView(RetrieveAPIView):

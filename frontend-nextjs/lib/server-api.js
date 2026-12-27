@@ -56,6 +56,11 @@ export const getProducts = (query = "") =>
     revalidate: PRODUCT_REVALIDATE,
     tags: ["products"],
   });
+// Lowest home/desk delivery price, worked out by Django's worker. The default
+// (same as MIN_DELIVERY_DA) keeps the page up if the endpoint fails.
+export const getDeliveryMinimums = () =>
+  djangoGet("/shop/delivery-minimums/", { revalidate: PRODUCT_REVALIDATE })
+    .catch(() => ({ home: 350, desk: 350 }));
 export const getHomeSettings = () =>
   djangoGet("/home/front-settings/", { tags: ["home-settings"] });
 export const getTrustStrips = () => djangoGet("/home/trust-strips/", { tags: ["home-settings"] });

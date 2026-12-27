@@ -4,7 +4,15 @@ import requests
 from celery import shared_task
 from django.conf import settings
 
+from .delivery import refresh_minimums
+
 logger = logging.getLogger(__name__)
+
+
+@shared_task
+def refresh_delivery_minimums_task():
+    """Recompute the lowest home and desk delivery prices (see delivery.py)."""
+    refresh_minimums()
 
 
 @shared_task(

@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
-import { getProduct, getProducts } from "@/lib/server-api";
+import { getDeliveryMinimums, getProduct, getProducts } from "@/lib/server-api";
 import { getSettings } from "@/lib/settings";
 import { getPageResults } from "@/lib/api-contracts";
 import { ProductExperience } from "@/components/product-experience";
@@ -102,7 +102,7 @@ function ProductHero({ product, className = "" }) {
 
 export default async function ProductPage({ params }) {
   const { id } = await params;
-  const [product, settings] = await Promise.all([loadProduct(id), getSettings()]);
+  const [product, settings, minDelivery] = await Promise.all([loadProduct(id), getSettings(), getDeliveryMinimums()]);
   const gadget = Boolean(product.category?.is_gadget);
   const shippingText = {
     intro: settings.product_shipping_intro,
@@ -126,7 +126,7 @@ export default async function ProductPage({ params }) {
           </header>
           <main>
             <ProductHero product={product} className="gadget-hero" />
-            <ProductExperience product={product} gadget shippingText={shippingText} />
+            <ProductExperience product={product} gadget shippingText={shippingText} minDelivery={minDelivery} />
             {related}
           </main>
           <footer className="gadget-footer">
@@ -144,7 +144,7 @@ export default async function ProductPage({ params }) {
       <SiteChrome topbar={false}>
         <main>
           <ProductHero product={product} />
-          <ProductExperience product={product} shippingText={shippingText} />
+          <ProductExperience product={product} shippingText={shippingText} minDelivery={minDelivery} />
           {related}
         </main>
       </SiteChrome>

@@ -7,6 +7,7 @@ import {
   hubLabel, orderErrorMessage, shippingPrice,
   submitOrder, useDeliveryAreas, validateDelivery,
 } from "@/lib/checkout";
+import { useDraftOrder } from "@/lib/draft-order";
 import { formatPrice } from "@/lib/format";
 import { AVAILABILITY, BADGE_AR, buildSlides, priceFor, productBadge } from "@/lib/product";
 import { trackAddToCart, trackInitiateCheckout, trackViewContent } from "@/lib/pixel";
@@ -29,6 +30,7 @@ import { VariantPicker } from "@/components/variant-picker";
 
 const EMPTY_FIELDS = { name: "", phone: "", wilayaId: "", baladiaId: "", hubId: "" };
 const DASH = "—";
+const DEFAULT_MIN_DELIVERY = { home: 350, desk: 350 };
 const scrollToId = (id, block = "start") =>
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block });
 
@@ -41,7 +43,7 @@ function QuickOrderLine({ name, image, meta, quantity, total, disabled, onQuanti
         <div className="qo-item-name">{name}</div>
         <div className="qo-item-meta">{meta.length ? `${meta.join(" · ")} · ` : ""}الكمية: {quantity}</div>
       </div>
-      <div className="qo-item-price">{total == null ? DASH : formatPrice(total)}</div>
+      <div className="qo-item-price">{formatPrice(total)}</div>
       <div className="qo-item-qty">
         <button type="button" className="qo-qty-btn" aria-label={`إنقاص كمية ${name}`} disabled={disabled || quantity <= 1} onClick={() => onQuantity(quantity - 1)}>−</button>
         <span className="qo-qty-val">{quantity}</span>
@@ -51,7 +53,7 @@ function QuickOrderLine({ name, image, meta, quantity, total, disabled, onQuanti
   );
 }
 
-export function ProductExperience({ product, gadget = false, shippingText }) {
+export function ProductExperience({ product, gadget = false, shippingText, minDelivery = DEFAULT_MIN_DELIVERY }) {
   const showToast = useToast();
   const router = useRouter();
   const thanksMessage = useThanksMessage();
@@ -88,17 +90,19 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
   const directCart = useRef(null); // { key, cart } | null
 
   const colorName = color?.name || "";
-  // Price of the current choice, or the lowest possible one until it's complete
-  // (isFrom: a missing pick could still raise it).
-  const { price, oldPrice, isFrom } = priceFor(product, size, colorName);
+  // Price of the current choice, or the lowest possible one until it's complete.
+  const { price, oldPrice } = priceFor(product, size, colorName);
   const onSale = Boolean(oldPrice && oldPrice > price);
   const discount = onSale ? Math.floor(((oldPrice - price) / oldPrice) * 100) : 0;
   const hasVariants = sizes.length > 0 || colors.length > 0;
   const shipping = shippingPrice(wilaya, shippingType);
-  // Cheapest delivery anywhere, shown until a wilaya is chosen.
-  const minShipping = wilayas.length
-    ? Math.min(...wilayas.flatMap((w) => [shippingPrice(w, "home"), shippingPrice(w, "desk")]))
-    : null;
+
+  useDraftOrder({
+    active: busy !== "submit" && !order && product.in_stock,
+    fields,
+    shippingType,
+    selection: { items: [{ product_id: product.id, quantity: qty, size, color: colorName }] },
+  });
 
   // Keep the nav's cart badge in step with Django.
   useEffect(() => { syncCartCount(); }, []);
@@ -301,7 +305,7 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
             {onSale && <span className="pi-price-old">{formatPrice(oldPrice)}</span>}
             <span className={`pi-price-current${onSale ? " on-sale" : ""}`}>{formatPrice(price)}</span>
             {discount ? <span className="pi-discount">-{discount}%</span> : null}
-            {minShipping != null && <span className="pi-delivery">🚚 التوصيل من {formatPrice(minShipping)}</span>}
+            <span className="pi-delivery">🚚 التوصيل من {formatPrice(Math.min(minDelivery.home, minDelivery.desk))}</span>
           </div>
 
           {/* Sizes only: the colour is picked once, in the checkout. */}
@@ -409,7 +413,7 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
                   image={slides.find((s) => s.type === "image")?.url}
                   meta={[size, colorName].filter(Boolean)}
                   quantity={qty}
-                  total={isFrom ? null : subtotal}
+                  total={subtotal}
                   disabled={busy !== ""}
                   onQuantity={setQty}
                 />
@@ -419,17 +423,17 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
             <div className="quick-order-breakdown" aria-live="polite">
               <div className="qo-row">
                 <span>المنتجات</span>
-                <span>{isFrom ? DASH : formatPrice(subtotal)}</span>
+                <span>{formatPrice(subtotal)}</span>
               </div>
               <div className="qo-row">
                 <span>التوصيل</span>
-                <span>{shipping != null ? formatPrice(shipping) : minShipping != null ? `من ${formatPrice(minShipping)}` : DASH}</span>
+                <span>{shipping != null ? formatPrice(shipping) : `من ${formatPrice(minDelivery[shippingType])}`}</span>
               </div>
             </div>
 
             <div className="quick-order-summary">
               <span>الإجمالي</span>
-              <span>{shipping == null || isFrom ? DASH : formatPrice(subtotal + shipping)}</span>
+              <span>{shipping == null ? DASH : formatPrice(subtotal + shipping)}</span>
             </div>
 
             <button ref={submitRef} type="submit" className="cart-place-order-btn" disabled={busy !== ""}>

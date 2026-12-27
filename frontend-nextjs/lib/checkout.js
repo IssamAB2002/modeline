@@ -9,17 +9,19 @@ import { isValidAlgerianPhone } from "@/lib/format";
 import { trackPurchase } from "@/lib/pixel";
 import { trackPurchase as ttPurchase } from "@/lib/tiktok";
 
-// Used only when a wilaya has no price set. Same values and rule as static
-// (`price || fallback`), so a 0 price also falls back rather than showing free.
+// Used when a wilaya has no usable price: unset, or under MIN_DELIVERY_DA
+// (a data error, same limit as backend/apps/shop/delivery.py).
+const MIN_DELIVERY_DA = 350;
 const HOME_FALLBACK_DA = 700;
 const DESK_FALLBACK_DA = 450;
 
 /** Shipping price for a wilaya, or null when no wilaya is selected yet (summary shows "—"). */
 export function shippingPrice(wilaya, shippingType) {
   if (!wilaya) return null;
-  return shippingType === "desk"
-    ? parseFloat(wilaya.shipping_price_desk_da) || DESK_FALLBACK_DA
-    : parseFloat(wilaya.shipping_price_home_da) || HOME_FALLBACK_DA;
+  const desk = shippingType === "desk";
+  const price = parseFloat(desk ? wilaya.shipping_price_desk_da : wilaya.shipping_price_home_da);
+  if (price >= MIN_DELIVERY_DA) return price;
+  return desk ? DESK_FALLBACK_DA : HOME_FALLBACK_DA;
 }
 
 /** Cart lines in the shape the pixel helpers expect (static cart.js item shape). */

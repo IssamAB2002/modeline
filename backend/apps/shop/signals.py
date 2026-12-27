@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
+from .delivery import queue_refresh
 from .models import Baladia, Category, Hub, Product, ProductColor, ProductImage, ProductVariantPrice, Wilaya
 from .utils import bump_cache_version, pdp_cache_key, product_detail_api_cache_key
 
@@ -105,6 +106,7 @@ def invalidate_product_cache_on_category_change(sender, instance, **kwargs):
 @receiver(post_delete, sender=Wilaya)
 def invalidate_wilaya_cache(sender, instance, **kwargs):
     bump_cache_version("wilayas")
+    transaction.on_commit(queue_refresh)
 
 
 @receiver(post_save, sender=Baladia)

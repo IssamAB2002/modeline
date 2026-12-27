@@ -246,6 +246,7 @@
 
 .cart-input[aria-invalid="true"] { border-color: #8b0000; }
 .field-error { color: #8b0000; font-size: 13px; margin-top: 4px; }
+.field-note { color: var(--warm-gray); font-size: 12px; }
 
 /* Home-only fields (baladia, address) — hidden for desk delivery.
    Next.js port: `.form-group` above is scoped as `:is(...) .form-group`

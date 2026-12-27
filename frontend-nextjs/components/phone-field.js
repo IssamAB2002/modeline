@@ -26,6 +26,8 @@ export function PhoneField({ id, value, onChange }) {
         aria-describedby={error ? errorId : undefined}
       />
       {error && <div className="field-error" id={errorId} role="alert">{error}</div>}
+      {/* The number is saved before the order is sent (lib/draft-order.js). */}
+      <div className="field-note">قد نتصل بك لإتمام طلبك</div>
     </div>
   );
 }

@@ -9,6 +9,7 @@ import {
   cartSubtotal, hubLabel, orderErrorMessage, pixelItems, shippingPrice,
   submitOrder, useDeliveryAreas, validateDelivery,
 } from "@/lib/checkout";
+import { useDraftOrder } from "@/lib/draft-order";
 import { formatPrice } from "@/lib/format";
 import { trackInitiateCheckout } from "@/lib/pixel";
 import { trackInitiateCheckout as ttInitiateCheckout } from "@/lib/tiktok";
@@ -104,6 +105,14 @@ export function CartExperience() {
   const items = cart?.items || [];
   const subtotal = cartSubtotal(items);
   const shipping = shippingPrice(wilaya, shippingType);
+
+  useDraftOrder({
+    // `subtotal` is only here so a quantity change saves the draft again.
+    active: !submitting && !order && items.length > 0,
+    fields,
+    shippingType,
+    selection: { cart_id: cart?.id, subtotal },
+  });
 
   // InitiateCheckout once per visit when the cart has items (static fired it on load).
   useEffect(() => {

@@ -15,6 +15,7 @@ from rest_framework import generics
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 # (cached_mtime, cached_result) — invalidated when the manifest file changes on disk
 _vite_assets_cache = (None, None)
@@ -68,6 +69,7 @@ def _get_vite_assets():
 
 from apps.home.models import FrontSettings
 
+from .delivery import MIN_DELIVERY_DA, get_minimums, queue_refresh
 from .models import Baladia, Category, Hub, Product, ProductImage, ProductReview, ProductVariantPrice, Wilaya
 from .utils import API_CACHE_TTL, PDP_CACHE_TTL, get_responsive_sources, list_cache_key, pdp_cache_key
 
@@ -183,6 +185,20 @@ class ProductDetailView(CachedRetrieveMixin, RetrieveAPIView):
         response = super().retrieve(request, *args, **kwargs)
         response['Cache-Control'] = 'public, max-age=300'
         return response
+
+
+class DeliveryMinimumsView(APIView):
+    """GET /api/shop/delivery-minimums/ — lowest home and desk delivery price."""
+
+    def get(self, request):
+        minimums = get_minimums()
+        if minimums is None:
+            # Nothing stored yet (first run, cache cleared): ask the worker,
+            # at most once a minute, and answer with the default meanwhile.
+            if cache.add("shop:delivery_minimums:queued", True, 60):
+                queue_refresh()
+            minimums = {"home": MIN_DELIVERY_DA, "desk": MIN_DELIVERY_DA}
+        return Response(minimums)
 
 
 class WilayaListView(CachedListMixin, ListAPIView):

@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from .drafts import normalize_phone
 from .models import Order, OrderItem
 
 # Algerian mobile numbers: 05/06/07 + 8 digits, with the leading 0 optionally
@@ -90,3 +91,30 @@ class OrderCreateSerializer(serializers.Serializer):
             if not data.get("hub_id"):
                 raise serializers.ValidationError({"hub_id": "المكتب مطلوب لمكتب التوصيل."})
         return data
+
+
+class DraftItemSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField()
+    quantity = serializers.IntegerField(min_value=1, max_value=999)
+    size = serializers.CharField(max_length=50, allow_blank=True, required=False, default="")
+    color = serializers.CharField(max_length=80, allow_blank=True, required=False, default="")
+
+
+class DraftOrderSerializer(serializers.Serializer):
+    """A half-filled checkout. Only a valid phone is required."""
+    session_key = serializers.CharField(max_length=40)
+    phone = serializers.CharField(max_length=30, validators=[validate_algerian_phone])
+    full_name = serializers.CharField(max_length=200, allow_blank=True, required=False, default="")
+    shipping_type = serializers.ChoiceField(
+        choices=Order.ShippingType.choices, default=Order.ShippingType.HOME
+    )
+    address_line = serializers.CharField(max_length=400, allow_blank=True, required=False, default="")
+    wilaya_id = serializers.IntegerField(required=False, allow_null=True, default=None)
+    baladia_id = serializers.IntegerField(required=False, allow_null=True, default=None)
+    hub_id = serializers.IntegerField(required=False, allow_null=True, default=None)
+    # The product page sends the choice on screen; the cart page sends its cart.
+    cart_id = serializers.IntegerField(required=False, allow_null=True, default=None)
+    items = DraftItemSerializer(many=True, required=False, max_length=20)
+
+    def validate_phone(self, value):
+        return normalize_phone(value)

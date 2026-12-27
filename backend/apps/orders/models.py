@@ -1,6 +1,7 @@
 import uuid
 from decimal import Decimal
 
+from django.core.validators import MinValueValidator
 from django.db import models
 
 from apps.cart.models import Cart
@@ -79,6 +80,7 @@ class Order(models.Model):
     zr_parcel_id = models.UUIDField(null=True, blank=True, verbose_name='معرّف ZR للطرد')
     zr_tracking_number = models.CharField(max_length=50, blank=True, default='', verbose_name='رقم التتبع ZR')
     zr_posted_at = models.DateTimeField(null=True, blank=True, verbose_name='تاريخ الإرسال لـ ZR')
+    from_draft = models.BooleanField(default=False, editable=False, verbose_name='من طلب غير مكتمل')
 
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='تاريخ الطلب')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='آخر تعديل')
@@ -165,3 +167,77 @@ class FailedOrder(models.Model):
 
     def __str__(self):
         return f"{self.order_number} (cart #{self.cart_id})"
+
+
+class DraftOrder(models.Model):
+    """Checkout details of a shopper who typed a valid phone but hasn't ordered.
+
+    Not an Order on purpose: no Purchase event, no ZR Express. One per browser;
+    deleted as soon as that browser or phone places an order.
+    """
+    session_key = models.CharField(max_length=40, unique=True, editable=False)
+    phone = models.CharField(max_length=20, db_index=True, verbose_name='الهاتف')
+    full_name = models.CharField(max_length=200, blank=True, default='', verbose_name='الاسم الكامل')
+    shipping_type = models.CharField(
+        max_length=10, choices=Order.ShippingType.choices, default=Order.ShippingType.HOME,
+        verbose_name='طريقة التوصيل',
+    )
+    wilaya = models.ForeignKey(
+        'shop.Wilaya', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+', verbose_name='الولاية',
+    )
+    baladia = models.ForeignKey(
+        'shop.Baladia', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+', verbose_name='البلدية',
+    )
+    hub = models.ForeignKey(
+        'shop.Hub', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+', verbose_name='مكتب التوصيل',
+    )
+    address_line = models.CharField(max_length=400, blank=True, default='', verbose_name='العنوان')
+    notes = models.TextField(blank=True, default='', verbose_name='ملاحظات')
+    subtotal_da = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00"), verbose_name='مجموع المنتجات (دج)'
+    )
+    shipping_da = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True, verbose_name='رسوم التوصيل (دج)',
+        help_text='اتركه فارغاً لحساب السعر حسب الولاية.',
+    )
+    # Set once staff save the draft: the shopper's browser stops overwriting it.
+    locked = models.BooleanField(default=False, editable=False)
+    # Kept from the shopper's browser for the Purchase event sent on conversion.
+    client_ip = models.CharField(max_length=45, blank=True, default='', editable=False)
+    user_agent = models.TextField(blank=True, default='', editable=False)
+    fbp = models.CharField(max_length=255, blank=True, default='', editable=False)
+    fbc = models.CharField(max_length=500, blank=True, default='', editable=False)
+    contacted = models.BooleanField(default=False, verbose_name='تم الاتصال')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='تاريخ الإنشاء')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='آخر تعديل')
+
+    class Meta:
+        ordering = ("-updated_at",)
+        verbose_name = "طلب غير مكتمل"
+        verbose_name_plural = "الطلبات غير المكتملة"
+
+    def __str__(self):
+        return self.phone
+
+
+class DraftOrderItem(models.Model):
+    draft = models.ForeignKey(DraftOrder, on_delete=models.CASCADE, related_name="items")
+    product = models.ForeignKey(
+        Product, on_delete=models.SET_NULL, null=True, related_name="+", verbose_name='المنتج',
+    )
+    size = models.CharField(max_length=50, blank=True, default='', verbose_name='المقاس')
+    color = models.CharField(max_length=80, blank=True, default='', verbose_name='اللون')
+    quantity = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)], verbose_name='الكمية')
+    unit_price_da = models.DecimalField(
+        max_digits=10, decimal_places=2, default=Decimal("0.00"), verbose_name='سعر الوحدة (دج)'
+    )
+
+    class Meta:
+        verbose_name = "منتج"
+        verbose_name_plural = "المنتجات"
+
+    def __str__(self):
+        return f"{self.quantity}× {self.product or '—'}"
