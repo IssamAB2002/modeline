@@ -4,6 +4,8 @@ from django import forms
 from django.contrib import admin
 from django.utils.html import format_html
 
+from apps.shop.pricing import resolve_price
+
 from .models import FailedOrder, Order, OrderItem, ThanksMessage
 from .zr_service import delete_parcel, post_parcel, ZRServiceError
 
@@ -201,6 +203,13 @@ class OrderItemAdmin(admin.ModelAdmin):
     )
 
     def save_model(self, request, obj, form, change):
+        # Staff switched the size/colour: charge that variant's price. Products
+        # without variant prices keep the price the customer ordered at.
+        variant_changed = {"selected_size_snapshot", "selected_color_snapshot"} & set(form.changed_data)
+        if variant_changed and obj.product and obj.product.variant_prices.exists():
+            obj.unit_price_da_snapshot = resolve_price(
+                obj.product, obj.selected_size_snapshot, obj.selected_color_snapshot,
+            )
         super().save_model(request, obj, form, change)
         order = obj.order
         order.subtotal_da = sum((item.line_total for item in order.items.all()), Decimal("0.00"))

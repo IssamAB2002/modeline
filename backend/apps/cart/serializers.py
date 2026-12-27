@@ -22,6 +22,12 @@ class CartItemSerializer(serializers.ModelSerializer):
         model = CartItem
         fields = "__all__"
         read_only_fields = (
+            # A PATCH may only change the quantity. Changing the variant here
+            # would keep the old variant's price.
+            "cart",
+            "product",
+            "selected_size",
+            "selected_color",
             "unit_price_da_snapshot",
             "product_name_snapshot_ar",
             "sku_snapshot",

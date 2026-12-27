@@ -13,6 +13,7 @@ import { formatPrice } from "@/lib/format";
 import { trackInitiateCheckout } from "@/lib/pixel";
 import { trackInitiateCheckout as ttInitiateCheckout } from "@/lib/tiktok";
 import { useToast } from "@/components/toast";
+import { PhoneField } from "@/components/phone-field";
 import { ThanksOverlay, useThanksMessage } from "@/components/thanks-overlay";
 
 // Cart + checkout, ported from static cart.html / cart-page.js. The hero and
@@ -224,10 +225,7 @@ export function CartExperience() {
                 <input id="field-name" className="cart-input" type="text" placeholder="أدخل اسمك الكامل" autoComplete="name" value={fields.name} onChange={set("name")} />
               </div>
 
-              <div className="form-group full">
-                <label className="form-label" htmlFor="field-phone">رقم الهاتف *</label>
-                <input id="field-phone" className="cart-input" type="tel" inputMode="tel" placeholder="0555 123 456" autoComplete="tel" value={fields.phone} onChange={set("phone")} />
-              </div>
+              <PhoneField id="field-phone" value={fields.phone} onChange={set("phone")} />
 
               <div className="form-group full">
                 <label className="form-label" htmlFor="field-wilaya">الولاية *</label>

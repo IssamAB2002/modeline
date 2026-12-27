@@ -14,6 +14,19 @@ export function isValidAlgerianPhone(phone) {
   return ALGERIA_PHONE_RE.test(String(phone || "").replace(/[\s-]/g, ""));
 }
 
+/**
+ * Error to show under the phone field, or "". While the customer is typing,
+ * a number that can still become valid is not flagged; once they leave the
+ * field (`left`), an incomplete one is.
+ */
+export function phoneTypingError(phone, left) {
+  const value = String(phone || "").replace(/[\s-]/g, "");
+  if (!value || isValidAlgerianPhone(value)) return "";
+  const stillPossible = /^(0([567]\d{0,8})?|\+?(2(1(3([567]\d{0,8})?)?)?)?)$/.test(value);
+  if (stillPossible && !left) return "";
+  return "يُرجى إدخال رقم هاتف جزائري صحيح (مثال: 0781612093).";
+}
+
 // Arabic labels for Order.status, copied from Django's Order.Status choices
 // (backend/apps/orders/models.py) so the storefront and admin say the same thing.
 export const ORDER_STATUS_LABELS = {

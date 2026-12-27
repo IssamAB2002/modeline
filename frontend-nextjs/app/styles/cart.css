@@ -244,6 +244,9 @@
   margin-top: 16px;
 }
 
+.cart-input[aria-invalid="true"] { border-color: #8b0000; }
+.field-error { color: #8b0000; font-size: 13px; margin-top: 4px; }
+
 /* Home-only fields (baladia, address) — hidden for desk delivery.
    Next.js port: `.form-group` above is scoped as `:is(...) .form-group`
    (specificity 0,2,0), which outranked a bare `.desk-only { display: none }`
@@ -312,6 +315,22 @@
 }
 .cart-place-order-btn:hover { background: var(--bark); border-color: var(--bark); }
 .cart-place-order-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* Secondary action under the confirm button (product page): outlined. */
+.qo-add-cart-btn {
+  width: 100%;
+  background: transparent;
+  color: var(--espresso);
+  font-family: var(--font-plex), sans-serif;
+  font-size: 13px;
+  letter-spacing: 0.22em;
+  padding: 14px 24px;
+  border: 1px solid var(--espresso);
+  cursor: pointer;
+  transition: background 0.25s;
+}
+.qo-add-cart-btn:hover:not(:disabled) { background: var(--parchment); }
+.qo-add-cart-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .cart-continue-btn {
   display: block;

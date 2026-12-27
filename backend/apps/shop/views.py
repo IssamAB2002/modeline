@@ -68,7 +68,7 @@ def _get_vite_assets():
 
 from apps.home.models import FrontSettings
 
-from .models import Baladia, Category, Hub, Product, ProductImage, ProductReview, Wilaya
+from .models import Baladia, Category, Hub, Product, ProductImage, ProductReview, ProductVariantPrice, Wilaya
 from .utils import API_CACHE_TTL, PDP_CACHE_TTL, get_responsive_sources, list_cache_key, pdp_cache_key
 
 
@@ -147,7 +147,11 @@ class ProductListView(CachedListMixin, ListAPIView):
     pagination_class = ProductPagePagination
 
     def get_queryset(self):
-        qs = Product.objects.filter(is_active=True).select_related("category")
+        qs = (
+            Product.objects.filter(is_active=True)
+            .select_related("category")
+            .prefetch_related("sizes", "colors", "variant_prices")
+        )
         category_slug = self.request.query_params.get("category")
         if category_slug:
             qs = qs.filter(category__slug=category_slug)
@@ -171,6 +175,8 @@ class ProductDetailView(CachedRetrieveMixin, RetrieveAPIView):
     queryset = Product.objects.filter(is_active=True).select_related("category").prefetch_related(
         Prefetch("images", queryset=ProductImage.objects.select_related("color")),
         "colors",
+        "sizes",
+        Prefetch("variant_prices", queryset=ProductVariantPrice.objects.select_related("size", "color")),
     )
 
     def retrieve(self, request, *args, **kwargs):

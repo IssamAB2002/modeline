@@ -114,9 +114,10 @@ export function orderErrorMessage(error) {
 
 /**
  * POST the order. On success: store bb_last_order, fire Purchase once
- * (eventID purchase_<order_number>), and forget the cart. Throws Django errors.
+ * (eventID purchase_<order_number>), and forget the cart (unless keepCart: the
+ * order came from a one-off cart, not the shopper's). Throws Django errors.
  */
-export async function submitOrder({ cartId, items, shippingType, fields, wilaya, baladias, shipping }) {
+export async function submitOrder({ cartId, items, shippingType, fields, wilaya, baladias, shipping, keepCart = false }) {
   const home = shippingType === "home";
   const baladia = baladias.find((b) => String(b.id) === String(fields.baladiaId));
   const order = await djangoJson("/orders/", {
@@ -145,6 +146,6 @@ export async function submitOrder({ cartId, items, shippingType, fields, wilaya,
   };
   trackPurchase(purchase);
   ttPurchase(purchase);
-  clearCartIdentity();
+  if (!keepCart) clearCartIdentity();
   return order;
 }

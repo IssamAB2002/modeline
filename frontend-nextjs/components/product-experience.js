@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { djangoJson } from "@/lib/browser-api";
-import { addLine, isSameLine, reloadCart, setLineQuantity, switchLineVariant, syncCartCount } from "@/lib/cart-actions";
+import { useRouter } from "next/navigation";
+import { addLine, createDirectCart, syncCartCount } from "@/lib/cart-actions";
 import {
-  cartSubtotal, hubLabel, orderErrorMessage, pixelItems, shippingPrice,
+  hubLabel, orderErrorMessage, shippingPrice,
   submitOrder, useDeliveryAreas, validateDelivery,
 } from "@/lib/checkout";
 import { formatPrice } from "@/lib/format";
-import { AVAILABILITY, BADGE_AR, buildSlides, productBadge } from "@/lib/product";
+import { AVAILABILITY, BADGE_AR, buildSlides, priceFor, productBadge } from "@/lib/product";
 import { trackAddToCart, trackInitiateCheckout, trackViewContent } from "@/lib/pixel";
 import {
   trackAddToCart as ttAddToCart,
@@ -16,6 +16,7 @@ import {
   trackViewContent as ttViewContent,
 } from "@/lib/tiktok";
 import { useToast } from "@/components/toast";
+import { PhoneField } from "@/components/phone-field";
 import { ThanksOverlay, useThanksMessage } from "@/components/thanks-overlay";
 import { ProductGallery } from "@/components/product-gallery";
 import { ProductTabs } from "@/components/product-tabs";
@@ -31,11 +32,8 @@ const DASH = "—";
 const scrollToId = (id, block = "start") =>
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block });
 
-/**
- * One row in the quick-order list: a cart line, or (without onRemove) the
- * preview row of a product that isn't in the cart yet.
- */
-function QuickOrderLine({ name, image, meta, quantity, total, disabled, onQuantity, onRemove }) {
+/** The checkout's product row: what "تأكيد الطلب" will order. */
+function QuickOrderLine({ name, image, meta, quantity, total, disabled, onQuantity }) {
   return (
     <div className="qo-item">
       {image && <img className="qo-item-img" src={image} alt="" loading="lazy" />}
@@ -43,36 +41,23 @@ function QuickOrderLine({ name, image, meta, quantity, total, disabled, onQuanti
         <div className="qo-item-name">{name}</div>
         <div className="qo-item-meta">{meta.length ? `${meta.join(" · ")} · ` : ""}الكمية: {quantity}</div>
       </div>
-      <div className="qo-item-price">{formatPrice(total)}</div>
+      <div className="qo-item-price">{total == null ? DASH : formatPrice(total)}</div>
       <div className="qo-item-qty">
         <button type="button" className="qo-qty-btn" aria-label={`إنقاص كمية ${name}`} disabled={disabled || quantity <= 1} onClick={() => onQuantity(quantity - 1)}>−</button>
         <span className="qo-qty-val">{quantity}</span>
         <button type="button" className="qo-qty-btn" aria-label={`زيادة كمية ${name}`} disabled={disabled} onClick={() => onQuantity(quantity + 1)}>+</button>
       </div>
-      {onRemove && (
-        <button type="button" className="qo-item-remove" aria-label={`إزالة ${name}`} disabled={disabled} onClick={onRemove}>×</button>
-      )}
-    </div>
-  );
-}
-
-/** Placeholder row (same box as QuickOrderLine) while a size/colour pick is syncing with the cart. */
-function QuickOrderLoading() {
-  return (
-    <div className="qo-item qo-item-loading" role="status" aria-label="جارٍ تحديث الطلب…">
-      <span className="qo-item-spinner" aria-hidden="true" />
-      <span className="qo-item-loading-text">جارٍ تحديث الطلب…</span>
     </div>
   );
 }
 
 export function ProductExperience({ product, gadget = false, shippingText }) {
   const showToast = useToast();
+  const router = useRouter();
   const thanksMessage = useThanksMessage();
   const slides = useMemo(() => buildSlides(product), [product]);
-  const price = parseFloat(product.price) || 0;
-  const oldPrice = product.old_price ? parseFloat(product.old_price) : null;
-  const onSale = Boolean(oldPrice && oldPrice > price);
+  // The starting (cheapest) price, as shown on cards and in link previews.
+  const basePrice = parseFloat(product.price) || 0;
   const badge = productBadge(product);
   const sizes = product.sizes || [];
   const colors = product.colors || [];
@@ -83,9 +68,7 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
   const [color, setColor] = useState(null); // { name, id }
   const [optionError, setOptionError] = useState({ size: false, color: false });
   const [qty, setQty] = useState(1);
-  // undefined = loading, null = no active cart, object = active Django cart
-  const [cart, setCart] = useState(undefined);
-  const [busy, setBusy] = useState(""); // "" | "add" | "line" | "submit"
+  const [busy, setBusy] = useState(""); // "" | "add" | "submit"
   const [shippingType, setShippingType] = useState("home");
   const [fields, setFields] = useState(EMPTY_FIELDS);
   const [error, setError] = useState("");
@@ -93,96 +76,65 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
   const [stickyVisible, setStickyVisible] = useState(false);
   const [glow, setGlow] = useState(false);
   const [variantHint, setVariantHint] = useState(false); // gold glow on the checkout's picker
-  const [variantLoading, setVariantLoading] = useState(false); // a size/colour pick is syncing with the cart
   const { wilayas, wilaya, baladias, hubs, loading: areasLoading } = useDeliveryAreas(fields.wilayaId);
 
   const inFlight = useRef(false);
   const viewTracked = useRef(false);
   const checkoutTracked = useRef(false);
-  const actionsRef = useRef(null);
   const formRef = useRef(null);
+  const submitRef = useRef(null);
   const stickyBtnRef = useRef(null);
-  // Size/colour of the cart line this page view added ("أطلب الآن" or confirm).
-  // When the shopper changes the choice afterwards, that line follows it.
-  const pageLine = useRef(null); // { size, color } | null
+  // One-off cart behind "تأكيد الطلب", reused if the same order is retried.
+  const directCart = useRef(null); // { key, cart } | null
 
-  const items = cart?.items || [];
   const colorName = color?.name || "";
+  // Price of the current choice, or the lowest possible one until it's complete
+  // (isFrom: a missing pick could still raise it).
+  const { price, oldPrice, isFrom } = priceFor(product, size, colorName);
+  const onSale = Boolean(oldPrice && oldPrice > price);
+  const discount = onSale ? Math.floor(((oldPrice - price) / oldPrice) * 100) : 0;
   const hasVariants = sizes.length > 0 || colors.length > 0;
-  const myLine = items.find((item) => isSameLine(item, product.id, size, colorName)) || null;
-  // Once this exact product/size/colour is in the cart, the stepper edits
-  // that cart line, so the two never disagree (static _findMyCartItem).
-  const shownQty = myLine ? myLine.quantity : qty;
-  // Before the product is in the cart, the summary includes a price × qty preview.
-  const subtotal = cartSubtotal(items) + (myLine ? 0 : price * qty);
   const shipping = shippingPrice(wilaya, shippingType);
+  // Cheapest delivery anywhere, shown until a wilaya is chosen.
+  const minShipping = wilayas.length
+    ? Math.min(...wilayas.flatMap((w) => [shippingPrice(w, "home"), shippingPrice(w, "desk")]))
+    : null;
 
-  // Load the visitor's cart (also resyncs the badge).
-  useEffect(() => {
-    let live = true;
-    syncCartCount().then((data) => { if (live) setCart(data); });
-    return () => { live = false; };
-  }, []);
-
-  // The line this page added follows the size/colour choice, so switching
-  // colour in the checkout after "أطلب الآن" never orders both colours. Runs
-  // only when idle, so it never races "أطلب الآن", the stepper or confirm.
-  // Lines from earlier visits are not touched.
-  useEffect(() => {
-    const added = pageLine.current;
-    if (!added || busy || !cart) return;
-    if (added.size === size && added.color === colorName) return;
-    const line = (cart.items || []).find((item) => isSameLine(item, product.id, added.size, added.color));
-    if (!line) { pageLine.current = null; return; } // removed with ×
-    setBusy("line");
-    setVariantLoading(true);
-    switchLineVariant(cart.id, line, product.id, size, colorName)
-      .then((next) => {
-        pageLine.current = { size, color: colorName };
-        setCart(next);
-      })
-      .catch(async () => {
-        showToast("تعذّر تحديث الاختيار، يُرجى المحاولة مجدداً.");
-        const next = await reloadCart(cart.id).catch(() => cart);
-        const stillThere = (next.items || []).some((item) => isSameLine(item, product.id, added.size, added.color));
-        if (stillThere) {
-          // Old line kept: show its choice again so the page matches the cart.
-          setSize(added.size);
-          const old = colors.find((c) => c.name_ar === added.color);
-          setColor(old ? { name: old.name_ar, id: old.id } : null);
-        } else {
-          pageLine.current = null; // line gone: confirm will add the current choice
-        }
-        setCart(next);
-      })
-      .finally(() => { setBusy(""); setVariantLoading(false); });
-  }, [size, colorName, cart, busy, product.id, colors, showToast]);
+  // Keep the nav's cart badge in step with Django.
+  useEffect(() => { syncCartCount(); }, []);
 
   // ViewContent once per product view.
   useEffect(() => {
     if (viewTracked.current) return;
     viewTracked.current = true;
-    const payload = { id: product.id, name: product.name_ar, category: product.category?.name_ar || "", price };
+    const payload = { id: product.id, name: product.name_ar, category: product.category?.name_ar || "", price: basePrice };
     trackViewContent(payload);
     ttViewContent(payload);
-  }, [product, price]);
+  }, [product, basePrice]);
 
-  // Sticky order bar: shown while the main order button is out of view, with
-  // a pulse each time it appears. Form glow: once, the first time the form is
-  // 40% visible.
+  // The order button shakes once on page load and once on the first scroll.
   useEffect(() => {
-    const actions = actionsRef.current;
-    const form = formRef.current;
-    if (!actions || !form || typeof IntersectionObserver === "undefined") return undefined;
-    const barObserver = new IntersectionObserver(([entry]) => {
-      const show = !entry.isIntersecting;
-      setStickyVisible(show);
+    const shake = () => {
       const btn = stickyBtnRef.current;
-      if (show && btn) {
-        btn.classList.remove("pulse");
-        void btn.offsetWidth; // restart the CSS animation
-        btn.classList.add("pulse");
-      }
+      if (!btn) return;
+      btn.classList.remove("pulse");
+      void btn.offsetWidth; // restart the CSS animation
+      btn.classList.add("pulse");
+    };
+    shake();
+    // Listen only after the first shake ends, so the two never merge.
+    const timer = setTimeout(() => window.addEventListener("scroll", shake, { once: true, passive: true }), 1800);
+    return () => { clearTimeout(timer); window.removeEventListener("scroll", shake); };
+  }, []);
+
+  // Floating order bar: shown while the checkout's confirm button is out of view.
+  // Form glow: once, the first time the form is 40% visible.
+  useEffect(() => {
+    const submit = submitRef.current;
+    const form = formRef.current;
+    if (!submit || !form || typeof IntersectionObserver === "undefined") return undefined;
+    const barObserver = new IntersectionObserver(([entry]) => {
+      setStickyVisible(!entry.isIntersecting);
     }, { threshold: 0 });
     const glowObserver = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) {
@@ -190,19 +142,18 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
         glowObserver.disconnect();
       }
     }, { threshold: 0.4 });
-    barObserver.observe(actions);
+    barObserver.observe(submit);
     glowObserver.observe(form);
     return () => { barObserver.disconnect(); glowObserver.disconnect(); };
   }, []);
 
   /** InitiateCheckout once per page view, the first time the checkout is used. */
-  function trackCheckoutOnce(cartItems) {
+  function trackCheckoutOnce() {
     if (checkoutTracked.current) return;
     checkoutTracked.current = true;
-    const list = cartItems?.length ? pixelItems(cartItems) : [{ productId: product.id, qty }];
-    const total = cartItems?.length ? cartSubtotal(cartItems) : price * qty;
-    trackInitiateCheckout({ items: list, total });
-    ttInitiateCheckout({ items: list, total });
+    const payload = { items: [{ productId: product.id, qty }], total: price * qty };
+    trackInitiateCheckout(payload);
+    ttInitiateCheckout(payload);
   }
 
   function trackAdd(quantity) {
@@ -224,8 +175,8 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
   }
 
   /**
-   * Size/colour gate shared by "أطلب الآن" and "تأكيد الطلب" (static _requireVariantSelection).
-   * Both send the shopper to the picker inside the checkout, with the error state and a toast.
+   * Size/colour gate for "تأكيد الطلب" (static _requireVariantSelection): sends the
+   * shopper to the picker inside the checkout, with the error state and a toast.
    */
   function requireVariants() {
     const { size: needsSize, color: needsColor } = missingVariants();
@@ -243,115 +194,51 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
     setVariantHint(false);
   }
 
-  /**
-   * Both pickers switch the gallery to this colour's image (if it has one).
-   * Only the picker under the gallery also scrolls up to it on phones; a pick
-   * inside the checkout never moves the page.
-   */
-  function pickColor(c, { scrollToImage }) {
+  function pickColor(c) {
     setColor({ name: c.name_ar, id: c.id });
     setOptionError((e) => ({ ...e, color: false }));
     setVariantHint(false);
-    const idx =slides.findIndex((slide) => slide.colorId != null && slide.colorId === c.id);
-    if (idx === -1) return;
-    setSlideIndex(idx);
-    if (scrollToImage && window.matchMedia("(max-width: 820px)").matches) scrollToId("main-image-wrap");
   }
 
-  // Sticky "أطلب الآن": go to the checkout. If a size/colour is still missing,
-  // land on the checkout's picker instead and glow it (no error: the shopper
-  // hasn't done anything wrong yet).
-  function stickyOrder() {
-    const missing = missingVariants();
-    if (!missing.size && !missing.color) {
-      scrollToId("quick-order");
+  // Floating "أطلب الآن": go to the checkout. If a size/colour is missing, land
+  // on the checkout's picker and glow it (no error: the shopper hasn't done
+  // anything wrong yet).
+  function orderNow() {
+    if (!product.in_stock) {
+      showToast("هذا المنتج غير متوفر حالياً.");
       return;
     }
-    goToCheckoutPicker();
+    const missing = missingVariants();
+    if (missing.size || missing.color) goToCheckoutPicker();
+    else scrollToId("quick-order");
   }
 
-  /** Change a cart line's quantity (0 removes it), then reload the cart. One change at a time. */
-  async function changeLine(item, quantity) {
+  /** "أضف إلى السلة": the only thing on this page that writes to the cart. */
+  async function addToCart() {
     if (busy) return;
-    setBusy("line");
-    try {
-      if (quantity < 1) await djangoJson(`/cart/items/${item.id}/delete/`, { method: "DELETE" });
-      else await djangoJson(`/cart/items/${item.id}/`, { method: "PATCH", body: { quantity } });
-      const next = await reloadCart(cart.id);
-      setCart(next);
-      if (quantity < 1 && !next.items?.length) showToast("تمت إزالة المنتج من السلة.");
-    } catch (err) {
-      showToast(err?.status === 400 && err.data ? orderErrorMessage(err) : "تعذّر تحديث السلة، يُرجى المحاولة مجدداً.");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  function stepQty(delta) {
-    const next = shownQty + delta;
-    if (next < 1) return;
-    if (myLine) changeLine(myLine, next);
-    else setQty(next);
-  }
-
-  // "أطلب الآن": put the product in the cart and scroll to the form. If this
-  // exact line is already in the cart it only scrolls, so a second tap never
-  // doubles the quantity (the stepper edits the line instead).
-  async function orderNow() {
     if (!product.in_stock) {
       showToast("هذا المنتج غير متوفر حالياً.");
       return;
     }
     if (!requireVariants()) return;
-    scrollToId("quick-order");
-    if (myLine || busy) return;
-    await addThisLine();
-  }
-
-  /** Add this product (current size/colour/qty) to the cart. Never scrolls. */
-  async function addThisLine({ fromPicker = false } = {}) {
     setBusy("add");
-    if (fromPicker) setVariantLoading(true);
     try {
-      const next = await addLine(product.id, qty, size, colorName);
-      pageLine.current = { size, color: colorName };
-      setCart(next);
+      await addLine(product.id, qty, size, colorName);
       trackAdd(qty);
-      trackCheckoutOnce(next.items);
+      router.push("/cart");
     } catch {
       showToast("تعذّرت الإضافة، يُرجى المحاولة مجدداً.");
-    } finally {
       setBusy("");
-      setVariantLoading(false);
     }
   }
 
-  // A pick in the checkout picker puts the product in the cart once the choice
-  // is complete, so its line (with its own − / +) shows up right below the
-  // picker. Runs only when idle and the cart is loaded. If this page already
-  // added a line, the switch effect above moves it instead.
-  const addRequested = useRef(false);
-  useEffect(() => {
-    if (!addRequested.current || busy || cart === undefined) return;
-    const complete = (sizes.length === 0 || size) && (colors.length === 0 || color);
-    if (!complete) return; // wait for the other choice
-    addRequested.current = false;
-    const added = pageLine.current;
-    const addedStillInCart = added && items.some((item) => isSameLine(item, product.id, added.size, added.color));
-    if (addedStillInCart || myLine || !product.in_stock) return;
-    addThisLine({ fromPicker: true });
-  });
-
-  function pickInCheckout(pick) {
-    pick();
-    addRequested.current = true;
-  }
-
+  // Orders exactly the choice on screen. Django builds orders from a cart, so
+  // this uses a one-off one and leaves the shopper's own cart alone.
   async function confirmOrder(event) {
     event.preventDefault();
     if (inFlight.current || busy) return;
     setError("");
-    if (!product.in_stock && !myLine) {
+    if (!product.in_stock) {
       showToast("هذا المنتج غير متوفر حالياً.");
       return;
     }
@@ -365,29 +252,23 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
     inFlight.current = true;
     setBusy("submit");
     try {
-      let current = cart;
-      // The form is usable before "أطلب الآن" was ever tapped: add the line
-      // first. setLineQuantity sets an exact quantity, so a retry after a
-      // failed order never adds the product a second time.
-      if (!myLine) {
-        current = await setLineQuantity(product.id, qty, size, colorName);
-        pageLine.current = { size, color: colorName };
-        setCart(current);
-        trackAdd(qty);
+      trackCheckoutOnce();
+      const key = JSON.stringify([size, colorName, qty]);
+      if (directCart.current?.key !== key) {
+        directCart.current = { key, cart: await createDirectCart(product.id, qty, size, colorName) };
       }
-      trackCheckoutOnce(current.items);
+      const { cart } = directCart.current;
       const placed = await submitOrder({
-        cartId: current.id,
-        items: current.items,
+        cartId: cart.id,
+        items: cart.items,
         shippingType,
         fields,
         wilaya,
         baladias,
         shipping,
+        keepCart: true,
       });
       setOrder(placed);
-      setCart(null);
-      setQty(1);
     } catch (err) {
       setError(orderErrorMessage(err));
       inFlight.current = false;
@@ -401,12 +282,7 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
     product.material && { key: "الخامة", val: product.material },
     product.sku && { key: "رمز", val: product.sku },
   ].filter(Boolean);
-  // While a pick moves this page's existing line to the new size/colour, that
-  // row shows the spinner instead of the old choice.
-  const switchingLine = variantLoading && pageLine.current
-    ? items.find((item) => isSameLine(item, product.id, pageLine.current.size, pageLine.current.color))
-    : null;
-  const pending = busy === "add" || (cart === undefined && busy === "");
+  const subtotal = price * qty;
   const submitting = busy === "submit";
 
   return (
@@ -424,29 +300,19 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
           <div className="pi-price">
             {onSale && <span className="pi-price-old">{formatPrice(oldPrice)}</span>}
             <span className={`pi-price-current${onSale ? " on-sale" : ""}`}>{formatPrice(price)}</span>
-            {onSale && product.discount_percent ? <span className="pi-discount">-{product.discount_percent}%</span> : null}
+            {discount ? <span className="pi-discount">-{discount}%</span> : null}
+            {minShipping != null && <span className="pi-delivery">🚚 التوصيل من {formatPrice(minShipping)}</span>}
           </div>
 
+          {/* Sizes only: the colour is picked once, in the checkout. */}
           <VariantPicker
             sizes={sizes}
-            colors={colors}
+            colors={[]}
             size={size}
             color={color}
             error={optionError}
             onSize={pickSize}
-            onColor={(c) => pickColor(c, { scrollToImage: true })}
           />
-
-          <div className="pi-actions" ref={actionsRef}>
-            <div className="pi-qty">
-              <button type="button" className="qty-btn" aria-label="تقليل" disabled={busy !== "" || shownQty <= 1} onClick={() => stepQty(-1)}>−</button>
-              <span className="qty-display" aria-live="polite">{shownQty}</span>
-              <button type="button" className="qty-btn" aria-label="زيادة" disabled={busy !== ""} onClick={() => stepQty(1)}>+</button>
-            </div>
-            <button type="button" className="pi-atc-btn" onClick={orderNow}>
-              أطلب الآن — {formatPrice(price)}
-            </button>
-          </div>
 
           {avail && (
             <div className="pi-availability">
@@ -461,7 +327,7 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
             id="quick-order"
             noValidate
             onSubmit={confirmOrder}
-            onFocus={() => trackCheckoutOnce(items)}
+            onFocus={trackCheckoutOnce}
             aria-labelledby="qo-title"
           >
             <div className="quick-order-title" id="qo-title">إتمام الطلب</div>
@@ -480,10 +346,7 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
                 <label className="form-label" htmlFor="qo-field-name">الاسم الكامل *</label>
                 <input id="qo-field-name" className="cart-input" type="text" placeholder="أدخل اسمك الكامل" autoComplete="name" value={fields.name} onChange={set("name")} />
               </div>
-              <div className="form-group full">
-                <label className="form-label" htmlFor="qo-field-phone">رقم الهاتف *</label>
-                <input id="qo-field-phone" className="cart-input" type="tel" inputMode="tel" placeholder="0555 123 456" autoComplete="tel" value={fields.phone} onChange={set("phone")} />
-              </div>
+              <PhoneField id="qo-field-phone" value={fields.phone} onChange={set("phone")} />
               <div className="form-group full">
                 <label className="form-label" htmlFor="qo-field-wilaya">الولاية *</label>
                 <select
@@ -530,8 +393,8 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
                     size={size}
                     color={color}
                     error={optionError}
-                    onSize={(name) => pickInCheckout(() => pickSize(name))}
-                    onColor={(c) => pickInCheckout(() => pickColor(c, { scrollToImage: false }))}
+                    onSize={pickSize}
+                    onColor={pickColor}
                   />
                 </div>
               )}
@@ -540,31 +403,13 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
             {error && <div className="form-error" role="alert">{error}</div>}
 
             <div className="quick-order-items">
-              {items.map((item) => (
-                switchingLine && item.id === switchingLine.id ? <QuickOrderLoading key={item.id} /> :
-                <QuickOrderLine
-                  key={item.id}
-                  name={item.product_name_snapshot_ar || ""}
-                  image={item.product_image_url}
-                  meta={[item.selected_size, item.selected_color].filter(Boolean)}
-                  quantity={item.quantity}
-                  total={item.line_total}
-                  disabled={busy !== ""}
-                  onQuantity={(n) => changeLine(item, n)}
-                  onRemove={() => changeLine(item, 0)}
-                />
-              ))}
-              {variantLoading && !switchingLine && <QuickOrderLoading />}
-              {/* No sizes/colours: show this product's row from the start, so the
-                  quantity can be set here. Not in the cart until "أطلب الآن" or
-                  confirm; the real cart row replaces it then. */}
-              {!hasVariants && !myLine && cart !== undefined && product.in_stock && (
+              {product.in_stock && (
                 <QuickOrderLine
                   name={product.name_ar}
                   image={slides.find((s) => s.type === "image")?.url}
-                  meta={[]}
+                  meta={[size, colorName].filter(Boolean)}
                   quantity={qty}
-                  total={price * qty}
+                  total={isFrom ? null : subtotal}
                   disabled={busy !== ""}
                   onQuantity={setQty}
                 />
@@ -574,22 +419,28 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
             <div className="quick-order-breakdown" aria-live="polite">
               <div className="qo-row">
                 <span>المنتجات</span>
-                <span>{pending ? "..." : formatPrice(subtotal)}</span>
+                <span>{isFrom ? DASH : formatPrice(subtotal)}</span>
               </div>
               <div className="qo-row">
                 <span>التوصيل</span>
-                <span>{pending ? "..." : shipping == null ? DASH : formatPrice(shipping)}</span>
+                <span>{shipping != null ? formatPrice(shipping) : minShipping != null ? `من ${formatPrice(minShipping)}` : DASH}</span>
               </div>
             </div>
 
             <div className="quick-order-summary">
               <span>الإجمالي</span>
-              <span>{pending ? "..." : shipping == null ? DASH : formatPrice(subtotal + shipping)}</span>
+              <span>{shipping == null || isFrom ? DASH : formatPrice(subtotal + shipping)}</span>
             </div>
 
-            <button type="submit" className="cart-place-order-btn" disabled={busy !== "" || cart === undefined}>
-              {submitting ? "..." : `تأكيد الطلب × ${shownQty}`}
+            <button ref={submitRef} type="submit" className="cart-place-order-btn" disabled={busy !== ""}>
+              {submitting ? "..." : `تأكيد الطلب × ${qty}`}
             </button>
+            {/* Gadget pages are walled off from the store, so no way into its cart. */}
+            {!gadget && (
+              <button type="button" className="qo-add-cart-btn" disabled={busy !== ""} onClick={addToCart}>
+                {busy === "add" ? "..." : "أضف إلى السلة"}
+              </button>
+            )}
           </form>
 
           {metaRows.length > 0 && (
@@ -614,7 +465,7 @@ export function ProductExperience({ product, gadget = false, shippingText }) {
           type="button"
           className="pi-atc-btn"
           tabIndex={stickyVisible ? 0 : -1}
-          onClick={stickyOrder}
+          onClick={orderNow}
         >
           أطلب الآن
         </button>

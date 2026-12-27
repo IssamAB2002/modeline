@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
-from .models import Baladia, Category, Hub, Product, ProductColor, ProductImage, Wilaya
+from .models import Baladia, Category, Hub, Product, ProductColor, ProductImage, ProductVariantPrice, Wilaya
 from .utils import bump_cache_version, pdp_cache_key, product_detail_api_cache_key
 
 logger = logging.getLogger(__name__)
@@ -78,6 +78,13 @@ def invalidate_product_cache_on_image_change(sender, instance, **kwargs):
 @receiver(post_save, sender=ProductColor)
 @receiver(post_delete, sender=ProductColor)
 def invalidate_product_cache_on_color_change(sender, instance, **kwargs):
+    if instance.product_id:
+        _invalidate_product(instance.product_id)
+
+
+@receiver(post_save, sender=ProductVariantPrice)
+@receiver(post_delete, sender=ProductVariantPrice)
+def invalidate_product_cache_on_variant_price_change(sender, instance, **kwargs):
     if instance.product_id:
         _invalidate_product(instance.product_id)
 

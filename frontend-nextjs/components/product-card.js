@@ -43,7 +43,7 @@ export function ProductCard({ product, priority = false, quickAddRedirect = true
           <div style={{ width: "100%", height: "100%", background: "#e8dfc8" }} />
         )}
         {badge && <span className={`product-badge${badge.className ? ` ${badge.className}` : ""}`}>{badge.label}</span>}
-        <QuickAddButton id={product.id} name={name} price={product.price} redirect={quickAddRedirect} />
+        <QuickAddButton id={product.id} name={name} price={product.price} redirect={quickAddRedirect} hasOptions={product.has_options} />
       </div>
       <div className="product-content">
         <div className="product-info">
@@ -51,7 +51,9 @@ export function ProductCard({ product, priority = false, quickAddRedirect = true
           <div className="product-origin">{product.origin || ""}</div>
           <div className="product-price">
             {oldPrice ? <span className="price-old">{formatPrice(oldPrice)}</span> : null}
-            <span className={oldPrice ? "price-sale" : undefined}>{formatPrice(product.price)}</span>
+            <span className={oldPrice ? "price-sale" : undefined}>
+              {product.has_price_range ? "ابتداءً من " : ""}{formatPrice(product.price)}
+            </span>
           </div>
         </div>
       </div>

@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.shop.models import Product
+from apps.shop.pricing import resolve_price
 
 from .models import Cart, CartItem
 from .serializers import CartItemAddSerializer, CartItemSerializer, CartSerializer
@@ -50,6 +51,18 @@ class CartItemAddView(APIView):
         size = data.get("selected_size") or None
         color = data.get("selected_color") or None
 
+        # The price depends on the choice, so it must be one the product offers:
+        # an order with no size would otherwise get the starting price.
+        sizes = set(product.sizes.values_list("name", flat=True))
+        colors = set(product.colors.values_list("name_ar", flat=True))
+        if sizes and size not in sizes:
+            return Response({"detail": "يُرجى اختيار المقاس."}, status=status.HTTP_400_BAD_REQUEST)
+        if colors and color not in colors:
+            return Response({"detail": "يُرجى اختيار اللون."}, status=status.HTTP_400_BAD_REQUEST)
+        size = size if sizes else None
+        color = color if colors else None
+        unit_price = resolve_price(product, size, color)
+
         existing = CartItem.objects.filter(
             cart=cart,
             product=product,
@@ -59,7 +72,8 @@ class CartItemAddView(APIView):
 
         if existing:
             existing.quantity += data["quantity"]
-            existing.save(update_fields=["quantity"])
+            existing.unit_price_da_snapshot = unit_price  # in case prices changed since
+            existing.save(update_fields=["quantity", "unit_price_da_snapshot"])
             return Response(CartItemSerializer(existing).data, status=status.HTTP_200_OK)
 
         item = CartItem.objects.create(
@@ -68,7 +82,7 @@ class CartItemAddView(APIView):
             quantity=data["quantity"],
             selected_size=size,
             selected_color=color,
-            unit_price_da_snapshot=product.price,
+            unit_price_da_snapshot=unit_price,
             product_name_snapshot_ar=product.name_ar,
             sku_snapshot=product.sku,
         )

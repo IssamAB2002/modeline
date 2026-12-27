@@ -8,10 +8,6 @@ import { clearCartIdentity, getOrCreateSessionKey, setCartCount, setCartId } fro
 
 export const itemCount = (cart) => (cart?.items || []).reduce((sum, item) => sum + item.quantity, 0);
 
-/** Same variant = same product + size + colour. Django stores empty variants as null. */
-export const isSameLine = (item, productId, size, color) =>
-  item.product === productId && (item.selected_size || "") === (size || "") && (item.selected_color || "") === (color || "");
-
 const storedCartId = () => Number(window.localStorage.getItem("bb_cart_id")) || null;
 
 /** Return the visitor's active Django cart, creating one when missing, expired or converted. */
@@ -48,36 +44,16 @@ export async function addLine(productId, quantity = 1, size = "", color = "") {
 }
 
 /**
- * Quick order: make this product's line hold exactly `quantity` units.
- * Idempotent — retrying after a failed order submission never inflates the quantity.
+ * A one-off cart holding only this choice, for "order this product now". The
+ * shopper's own cart (and its badge) is not touched.
  */
-export async function setLineQuantity(productId, quantity, size = "", color = "") {
-  const cart = await ensureCart();
-  const line = (cart.items || []).find((item) => isSameLine(item, productId, size, color));
-  if (!line) {
-    await djangoJson(`/cart/${cart.id}/items/`, {
-      method: "POST",
-      body: { product_id: productId, quantity, selected_size: size || "", selected_color: color || "" },
-    });
-  } else if (line.quantity !== quantity) {
-    await djangoJson(`/cart/items/${line.id}/`, { method: "PATCH", body: { quantity } });
-  }
-  return reloadCart(cart.id);
-}
-
-/**
- * Move a cart line to another size/colour, keeping its quantity. Django can only
- * change a line's quantity, so this removes the line and adds the new variant
- * (Django merges it into an identical line if one exists). Removing first means
- * a failure can lose the line but never leave both variants in the cart.
- */
-export async function switchLineVariant(cartId, line, productId, size = "", color = "") {
-  await djangoJson(`/cart/items/${line.id}/delete/`, { method: "DELETE" });
-  await djangoJson(`/cart/${cartId}/items/`, {
+export async function createDirectCart(productId, quantity, size = "", color = "") {
+  const cart = await djangoJson("/cart/", { method: "POST", body: { session_key: getOrCreateSessionKey() } });
+  await djangoJson(`/cart/${cart.id}/items/`, {
     method: "POST",
-    body: { product_id: productId, quantity: line.quantity, selected_size: size || "", selected_color: color || "" },
+    body: { product_id: productId, quantity, selected_size: size || "", selected_color: color || "" },
   });
-  return reloadCart(cartId);
+  return djangoJson(`/cart/${cart.id}/`);
 }
 
 /**

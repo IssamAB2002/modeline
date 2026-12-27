@@ -1,6 +1,9 @@
 from rest_framework import serializers
 
-from .models import Baladia, Category, Hub, Product, ProductColor, ProductImage, ProductReview, ProductSize, Wilaya
+from .models import (
+    Baladia, Category, Hub, Product, ProductColor, ProductImage, ProductReview, ProductSize,
+    ProductVariantPrice, Wilaya,
+)
 from .utils import get_responsive_sources, get_webp_url, share_image_name
 
 
@@ -92,8 +95,20 @@ class ProductColorSerializer(serializers.ModelSerializer):
         fields = ("id", "name_ar", "hex", "order")
 
 
+class ProductVariantPriceSerializer(serializers.ModelSerializer):
+    size = serializers.CharField(source="size.name", default=None)
+    color = serializers.CharField(source="color.name_ar", default=None)
+
+    class Meta:
+        model = ProductVariantPrice
+        fields = ("size", "color", "price", "old_price")
+
+
 class ProductListSerializer(serializers.ModelSerializer):
     """Lightweight serializer for shop listing cards."""
+
+    has_options = serializers.SerializerMethodField()
+    has_price_range = serializers.SerializerMethodField()
 
     is_on_sale = serializers.BooleanField(read_only=True)
     image_url = serializers.SerializerMethodField()
@@ -122,7 +137,16 @@ class ProductListSerializer(serializers.ModelSerializer):
             "is_new",
             "is_limited",
             "is_featured",
+            "has_options",
+            "has_price_range",
         )
+
+    def get_has_options(self, obj):
+        """The shopper must pick a size/colour, so no one-tap add to cart."""
+        return bool(obj.sizes.all() or obj.colors.all())
+
+    def get_has_price_range(self, obj):
+        return any(row.price != obj.price for row in obj.variant_prices.all())
 
     def get_image_url(self, obj):
         request = self.context.get("request")
@@ -156,6 +180,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     images = ProductImageSerializer(many=True, read_only=True)
     sizes = ProductSizeSerializer(many=True, read_only=True)
     colors = ProductColorSerializer(many=True, read_only=True)
+    variant_prices = ProductVariantPriceSerializer(many=True, read_only=True)
     image_url = serializers.SerializerMethodField()
     image_webp_url = serializers.SerializerMethodField()
     image_webp_srcset = serializers.SerializerMethodField()
@@ -178,6 +203,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "details",
             "sizes",
             "colors",
+            "variant_prices",
             "short_description_ar",
             "description_ar",
             "price",

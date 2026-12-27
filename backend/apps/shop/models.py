@@ -413,6 +413,43 @@ class ProductColor(models.Model):
         return f"{self.name_ar} ({self.hex})"
 
 
+class ProductVariantPrice(models.Model):
+    """A price for one size, one color, or a size + color pair.
+
+    `Product.price` is the starting (cheapest) price; rows here are only needed
+    for the variants that cost something else. See `pricing.resolve_price`.
+    """
+
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="variant_prices", verbose_name='المنتج',
+    )
+    size = models.ForeignKey(
+        ProductSize, on_delete=models.CASCADE, null=True, blank=True,
+        related_name="prices", verbose_name='المقاس',
+    )
+    color = models.ForeignKey(
+        ProductColor, on_delete=models.CASCADE, null=True, blank=True,
+        related_name="prices", verbose_name='اللون',
+    )
+    price = models.DecimalField(
+        max_digits=10, decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.00"))], verbose_name='السعر',
+    )
+    old_price = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0.00"))], verbose_name='السعر القديم',
+    )
+
+    class Meta:
+        ordering = ("size__order", "color__order", "id")
+        verbose_name = "سعر حسب المقاس/اللون"
+        verbose_name_plural = "أسعار حسب المقاس/اللون"
+
+    def __str__(self):
+        parts = [self.size.name if self.size else "", self.color.name_ar if self.color else ""]
+        return f"{' / '.join(p for p in parts if p)}: {self.price}"
+
+
 class Wilaya(models.Model):
     """Algerian wilaya (province) with shipping price."""
 

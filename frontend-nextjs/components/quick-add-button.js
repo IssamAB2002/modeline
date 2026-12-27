@@ -8,12 +8,13 @@ import { trackAddToCart } from "@/lib/pixel";
 import { trackAddToCart as ttAddToCart } from "@/lib/tiktok";
 
 /**
- * Card hover button "أضف للسلة". Same rule as the static shop/home: add one
- * unit with no size/colour, toast, fire AddToCart, then go to the cart after
- * 1.8 s. It sits inside the card link, so the click must not follow the link.
+ * Card hover button "أضف للسلة": add one unit, toast, fire AddToCart, then go
+ * to the cart after 1.8 s. It sits inside the card link, so the click must not
+ * follow the link. A product with sizes/colours (hasOptions) opens its page
+ * instead, because the choice sets the price.
  * redirect={false} (product-page related grid, as static): toast only, stay on the page.
  */
-export function QuickAddButton({ id, name, price, redirect = true }) {
+export function QuickAddButton({ id, name, price, redirect = true, hasOptions = false }) {
   const router = useRouter();
   const showToast = useToast();
   const [busy, setBusy] = useState(false);
@@ -22,6 +23,10 @@ export function QuickAddButton({ id, name, price, redirect = true }) {
   async function onClick(event) {
     event.preventDefault();
     event.stopPropagation();
+    if (hasOptions) {
+      router.push(`/product/${id}`);
+      return;
+    }
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
@@ -45,8 +50,8 @@ export function QuickAddButton({ id, name, price, redirect = true }) {
   }
 
   return (
-    <button type="button" className="product-quick" onClick={onClick} disabled={busy} aria-label={`أضف ${name} للسلة`}>
-      {busy ? "..." : "أضف للسلة"}
+    <button type="button" className="product-quick" onClick={onClick} disabled={busy} aria-label={hasOptions ? `اختر خيارات ${name}` : `أضف ${name} للسلة`}>
+      {busy ? "..." : hasOptions ? "اختر المقاس / اللون" : "أضف للسلة"}
     </button>
   );
 }

@@ -20,6 +20,39 @@ export function productBadge(product) {
   return raw || null;
 }
 
+/**
+ * Price of one complete choice. Same rule as backend/apps/shop/pricing.py:
+ * size + colour beats size, size beats colour, otherwise the product's price.
+ */
+function variantPrice(product, size, color) {
+  let best = { price: product.price, oldPrice: product.old_price };
+  let bestScore = 0;
+  for (const row of product.variant_prices || []) {
+    if ((row.size && row.size !== size) || (row.color && row.color !== color)) continue;
+    const score = (row.size ? 2 : 0) + (row.color ? 1 : 0);
+    if (score > bestScore) {
+      best = { price: row.price, oldPrice: row.old_price };
+      bestScore = score;
+    }
+  }
+  return { price: parseFloat(best.price) || 0, oldPrice: best.oldPrice ? parseFloat(best.oldPrice) : null };
+}
+
+/**
+ * Price to show for a possibly incomplete choice ("" = not picked yet).
+ * While the missing pick could still change the price, returns the cheapest
+ * possible one with isFrom: true ("ابتداءً من").
+ */
+export function priceFor(product, size, color) {
+  const sizes = size ? [size] : (product.sizes || []).map((s) => s.name);
+  const colors = color ? [color] : (product.colors || []).map((c) => c.name_ar);
+  const options = (sizes.length ? sizes : [""]).flatMap((s) =>
+    (colors.length ? colors : [""]).map((c) => variantPrice(product, s, c)),
+  );
+  const cheapest = options.reduce((a, b) => (b.price < a.price ? b : a));
+  return { ...cheapest, isFrom: options.some((option) => option.price !== cheapest.price) };
+}
+
 /** Smallest-width URL of a srcset, for the small thumbnails. */
 export function smallestSrcsetUrl(srcset) {
   const first = srcset?.split(",")[0]?.trim();

@@ -10,7 +10,10 @@ from django.urls import path
 from django.utils.html import format_html
 
 from . import image_maintenance
-from .models import Baladia, Category, Hub, Product, ProductColor, ProductImage, ProductReview, ProductSize, Wilaya
+from .models import (
+    Baladia, Category, Hub, Product, ProductColor, ProductImage, ProductReview, ProductSize,
+    ProductVariantPrice, Wilaya,
+)
 
 
 # ── Color picker widget ─────────────────────────────────────────────────────
@@ -29,6 +32,9 @@ class ColorPickerWidget(forms.TextInput):
 
 class ProductColorForm(forms.ModelForm):
     hex = forms.CharField(
+        # A colour input always submits a value (black). Without this initial,
+        # an untouched row counts as filled in and blocks saving the product.
+        initial="#000000",
         widget=ColorPickerWidget(),
         label="اللون",
         help_text="انقر على المربع لاختيار اللون",
@@ -43,7 +49,7 @@ class ProductColorForm(forms.ModelForm):
 
 class ProductSizeInline(admin.TabularInline):
     model = ProductSize
-    extra = 3
+    extra = 0
     fields = ("name", "order")
     verbose_name = "مقاس"
     verbose_name_plural = "المقاسات — أضف مقاساً في كل سطر"
@@ -52,7 +58,7 @@ class ProductSizeInline(admin.TabularInline):
 class ProductColorInline(admin.TabularInline):
     model = ProductColor
     form = ProductColorForm
-    extra = 2
+    extra = 0
     fields = ("name_ar", "hex", "color_preview", "order")
     readonly_fields = ("color_preview",)
     verbose_name = "لون"
@@ -69,9 +75,68 @@ class ProductColorInline(admin.TabularInline):
         return "—"
 
 
+class ProductVariantPriceFormSet(forms.BaseInlineFormSet):
+    def clean(self):
+        super().clean()
+        # self.instance already carries the base price being saved.
+        base = self.instance.price
+        seen = set()
+        for form in self.forms:
+            data = getattr(form, "cleaned_data", None)
+            if not data or data.get("DELETE"):
+                continue
+            size, color, price = data.get("size"), data.get("color"), data.get("price")
+            if not size and not color:
+                form.add_error(None, "اختر مقاساً أو لوناً.")
+                continue
+            key = (size.pk if size else None, color.pk if color else None)
+            if key in seen:
+                form.add_error(None, "هذا المقاس/اللون مكرر.")
+            seen.add(key)
+            if base is not None and price is not None and price < base:
+                form.add_error(
+                    "price",
+                    f"أقل من السعر الأساسي ({base}). ضع أرخص سعر في خانة «السعر» أعلاه.",
+                )
+
+
+class ProductVariantPriceInline(admin.TabularInline):
+    model = ProductVariantPrice
+    formset = ProductVariantPriceFormSet
+    extra = 0
+    fields = ("size", "color", "price", "old_price")
+    verbose_name = "سعر"
+    verbose_name_plural = (
+        "أسعار حسب المقاس/اللون — «السعر» أعلاه هو الأرخص، أضف هنا الأغلى فقط "
+        "(احفظ المقاسات والألوان أولاً)"
+    )
+
+    def get_formset(self, request, obj=None, **kwargs):
+        formset = super().get_formset(request, obj, **kwargs)
+        for name, model in (("size", ProductSize), ("color", ProductColor)):
+            field = formset.form.base_fields[name]
+            field.queryset = model.objects.filter(product=obj) if obj else model.objects.none()
+            # Sizes and colours are managed in their own tables above.
+            field.widget.can_add_related = False
+            field.widget.can_change_related = False
+            field.widget.can_delete_related = False
+        return formset
+
+
+class ProductChangeListForm(forms.ModelForm):
+    """Guards the editable price column in the product list."""
+
+    def clean_price(self):
+        price = self.cleaned_data["price"]
+        cheaper = self.instance.variant_prices.filter(price__lt=price).order_by("price").first()
+        if cheaper:
+            raise forms.ValidationError(f"يوجد مقاس/لون بسعر أقل ({cheaper.price}).")
+        return price
+
+
 class ProductImageInline(admin.TabularInline):
     model = ProductImage
-    extra = 1
+    extra = 0
     fields = ("image", "color", "alt_text", "order", "is_active", "preview")
     readonly_fields = ("preview",)
     ordering = ("order",)
@@ -325,7 +390,10 @@ class ProductAdmin(admin.ModelAdmin):
         ),
     )
 
-    inlines = [ProductSizeInline, ProductColorInline, ProductImageInline]
+    inlines = [ProductSizeInline, ProductColorInline, ProductVariantPriceInline, ProductImageInline]
+
+    def get_changelist_form(self, request, **kwargs):
+        return ProductChangeListForm
 
     def get_urls(self):
         return [
