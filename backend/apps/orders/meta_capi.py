@@ -15,7 +15,7 @@ from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
-GRAPH_URL = "https://graph.facebook.com/v19.0/{pixel_id}/events"
+GRAPH_URL = "https://graph.facebook.com/v25.0/{pixel_id}/events"
 
 
 def _sha256(value):
@@ -76,6 +76,10 @@ def send_purchase_event(order, *, client_ip, user_agent, fbp, fbc):
         ],
     }
 
+    test_event_code = settings.META_CAPI_TEST_EVENT_CODE
+    if test_event_code:
+        payload["test_event_code"] = test_event_code
+
     try:
         resp = requests.post(
             GRAPH_URL.format(pixel_id=pixel_id),
@@ -99,4 +103,14 @@ def send_purchase_event(order, *, client_ip, user_agent, fbp, fbc):
         logger.warning(
             "Meta CAPI rejected Purchase event for order %s (not retrying): %s %s",
             order.order_number, resp.status_code, resp.text,
+        )
+    else:
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        logger.info(
+            "Meta CAPI Purchase accepted for order %s: events_received=%s fbtrace_id=%s%s",
+            order.order_number, body.get("events_received"), body.get("fbtrace_id"),
+            " [TEST EVENT]" if test_event_code else "",
         )

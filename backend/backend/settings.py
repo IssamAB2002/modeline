@@ -267,4 +267,7 @@ NEXTJS_REVALIDATE_SECRET = env('NEXTJS_REVALIDATE_SECRET', default='')
 # event_id. Left blank disables sending (no-op), e.g. in local dev.
 META_PIXEL_ID = env('META_PIXEL_ID', default='')
 META_CAPI_ACCESS_TOKEN = env('META_CAPI_ACCESS_TOKEN', default='')
+# Optional: when set, events are sent as Meta "test events" (shown only in
+# Events Manager's Test Events tab, not used for ads/reporting). Leave blank in prod.
+META_CAPI_TEST_EVENT_CODE = env('META_CAPI_TEST_EVENT_CODE', default='')
 
