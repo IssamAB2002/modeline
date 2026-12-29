@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import Script from "next/script";
+import { prepareMatching } from "@/lib/meta-match";
 
 /**
  * Loads the Meta + TikTok pixels after the page has loaded (lazyOnload, like
@@ -18,6 +19,8 @@ import Script from "next/script";
 export function Pixels() {
   const pathname = usePathname();
   const lastPath = useRef(pathname);
+
+  useEffect(() => { prepareMatching(); }, []);
 
   useEffect(() => {
     if (lastPath.current === pathname) return;

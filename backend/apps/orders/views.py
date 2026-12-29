@@ -10,6 +10,7 @@ from apps.cart.models import Cart
 from apps.shop.models import Baladia, Hub, Wilaya
 
 from .drafts import clear_drafts, save_draft
+from .meta_capi import remember_context
 from .models import THANKS_MESSAGE_CACHE_KEY, Order, ThanksMessage, generate_order_number
 from .tasks import create_order_task
 from .serializers import DraftOrderSerializer, OrderCreateSerializer, OrderSerializer
@@ -107,6 +108,11 @@ class OrderCreateView(APIView):
         ]
 
         client_ip = _client_ip(request)
+        remember_context(
+            order_number,
+            page_url=request.META.get("HTTP_REFERER", ""),
+            visitor_id=request.COOKIES.get("ml_vid", ""),
+        )
 
         create_order_task.delay(
             cart.id, order_number, order_fields, items,

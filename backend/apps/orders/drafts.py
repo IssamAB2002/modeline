@@ -12,6 +12,7 @@ from apps.shop.delivery import shipping_fee
 from apps.shop.models import Baladia, Hub, Product, Wilaya
 from apps.shop.pricing import resolve_price
 
+from .meta_capi import remember_context
 from .models import DraftOrder, DraftOrderItem, Order, OrderItem
 from .tasks import send_purchase_event_task
 
@@ -197,6 +198,7 @@ def convert_to_order(draft):
 
     def after_commit():
         clear_drafts(session_key, phone)
+        remember_context(order.order_number, visitor_id=session_key)
         try:
             send_purchase_event_task.delay(*event)
         except Exception:

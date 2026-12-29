@@ -2,6 +2,7 @@
 // names, payloads and eventID formats, so dedup with server-side CAPI keeps
 // working). Calls made before /pixels/script has loaded are queued
 // (lib/pixel-ready.js); if the Meta pixel is off, they do nothing.
+import { matchingData } from "@/lib/meta-match";
 import { whenPixelsReady } from "@/lib/pixel-ready";
 
 const safe = (...args) => whenPixelsReady(() => typeof window.fbq === "function" && window.fbq(...args));
@@ -48,10 +49,16 @@ export function trackInitiateCheckout({ items, total }) {
 // event firing twice for the same order.
 const purchaseTracked = new Set();
 
-export function trackPurchase({ orderId, items, total }) {
+export function trackPurchase({ orderId, items, total, customer }) {
   const key = String(orderId);
   if (purchaseTracked.has(key)) return;
   purchaseTracked.add(key);
+
+  // The buyer's name and phone are only known now, after init. Meta documents
+  // matching data on init only, so it is passed through a second init.
+  whenPixelsReady(() => {
+    if (window.__metaPixelId) window.fbq?.("init", window.__metaPixelId, matchingData(customer));
+  });
 
   safe("track", "Purchase", {
     content_ids: items.map((i) => String(i.productId)),

@@ -146,7 +146,7 @@ export async function submitOrder({ cartId, items, shippingType, fields, wilaya,
     items: pixelItems(items),
     total: parseFloat(order.grand_total_da ?? cartSubtotal(items) + shipping),
   };
-  trackPurchase(purchase);
+  trackPurchase({ ...purchase, customer: { name: order.full_name, phone: order.phone } });
   ttPurchase(purchase);
   if (!keepCart) clearCartIdentity();
   return order;

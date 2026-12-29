@@ -270,4 +270,6 @@ META_CAPI_ACCESS_TOKEN = env('META_CAPI_ACCESS_TOKEN', default='')
 # Optional: when set, events are sent as Meta "test events" (shown only in
 # Events Manager's Test Events tab, not used for ads/reporting). Leave blank in prod.
 META_CAPI_TEST_EVENT_CODE = env('META_CAPI_TEST_EVENT_CODE', default='')
+# The public shop address, used as the page URL of server events.
+SITE_URL = env('SITE_URL', default='https://modeline.store')
 

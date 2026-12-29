@@ -12,10 +12,37 @@ import time
 
 import requests
 from django.conf import settings
+from django.core.cache import cache
 
 logger = logging.getLogger(__name__)
 
 GRAPH_URL = "https://graph.facebook.com/v25.0/{pixel_id}/events"
+
+# Browser details of an order that aren't stored on the Order itself. Kept in
+# the cache, not passed as task arguments, so web and worker can be deployed
+# in any order. Long enough to outlast every task retry.
+CONTEXT_TTL = 60 * 60 * 24
+
+
+def _context_key(order_number):
+    return f"meta_ctx:{order_number}"
+
+
+def remember_context(order_number, *, page_url="", visitor_id=""):
+    """Never raises: tracking must not break an order."""
+    if not settings.META_PIXEL_ID:
+        return
+    # A Referer from another site says nothing about where the order was placed.
+    if not page_url.startswith(settings.SITE_URL.rstrip("/") + "/"):
+        page_url = ""
+    try:
+        cache.set(
+            _context_key(order_number),
+            {"page_url": page_url[:1000], "visitor_id": visitor_id[:64]},
+            CONTEXT_TTL,
+        )
+    except Exception:
+        logger.warning("Could not keep Meta context for order %s", order_number, exc_info=True)
 
 
 def _sha256(value):
@@ -24,11 +51,41 @@ def _sha256(value):
 
 def _normalize_phone(phone):
     digits = "".join(ch for ch in phone if ch.isdigit())
-    if digits.startswith("213"):
-        return "+" + digits
+    # Meta wants the country code and digits only: no "+", no leading zeros.
+    if digits.startswith("00"):
+        digits = digits[2:]
     if digits.startswith("0"):
-        return "+213" + digits[1:]
-    return "+" + digits
+        return "213" + digits[1:]
+    return digits
+
+
+def _letters(text):
+    """Lowercase letters and digits only, the form Meta matches names and places on."""
+    return "".join(ch for ch in (text or "").lower() if ch.isalnum())
+
+
+def _customer_data(order, visitor_id):
+    words = [word for word in map(_letters, order.full_name.split()) if word]
+    wilaya = order.wilaya_ref.name_fr if order.wilaya_ref else order.city
+    city = order.baladia_ref.name_fr if order.baladia_ref else wilaya
+    values = {
+        "ph": _normalize_phone(order.phone),
+        "fn": words[0] if words else "",
+        "ln": "".join(words[1:]),
+        "ct": _letters(city),
+        "st": _letters(wilaya),
+        "country": "dz",
+        # Same id the browser pixel sends (frontend-nextjs/lib/meta-match.js).
+        "external_id": visitor_id,
+    }
+    return {key: [_sha256(value)] for key, value in values.items() if value}
+
+
+def _fallback_url(items):
+    """Used when the page isn't known, e.g. a draft that staff turned into an order."""
+    products = {item.product_id for item in items if item.product_id}
+    path = f"/product/{products.pop()}" if len(products) == 1 else "/cart"
+    return settings.SITE_URL.rstrip("/") + path
 
 
 def send_purchase_event(order, *, client_ip, user_agent, fbp, fbc):
@@ -43,9 +100,8 @@ def send_purchase_event(order, *, client_ip, user_agent, fbp, fbc):
     if not pixel_id or not access_token:
         return
 
-    user_data = {
-        "ph": [_sha256(_normalize_phone(order.phone))],
-    }
+    context = cache.get(_context_key(order.order_number)) or {}
+    user_data = _customer_data(order, context.get("visitor_id", ""))
     # Left out when unknown (orders converted from a draft may lack them).
     if client_ip:
         user_data["client_ip_address"] = client_ip
@@ -64,6 +120,7 @@ def send_purchase_event(order, *, client_ip, user_agent, fbp, fbc):
                 "event_time": int(time.time()),
                 "event_id": f"purchase_{order.order_number}",
                 "action_source": "website",
+                "event_source_url": context.get("page_url") or _fallback_url(items),
                 "user_data": user_data,
                 "custom_data": {
                     "currency": "DZD",
@@ -110,7 +167,8 @@ def send_purchase_event(order, *, client_ip, user_agent, fbp, fbc):
         except ValueError:
             body = {}
         logger.info(
-            "Meta CAPI Purchase accepted for order %s: events_received=%s fbtrace_id=%s%s",
+            "Meta CAPI Purchase accepted for order %s: events_received=%s fbtrace_id=%s sent=%s%s",
             order.order_number, body.get("events_received"), body.get("fbtrace_id"),
+            ",".join(sorted(user_data)),  # field names only, never values
             " [TEST EVENT]" if test_event_code else "",
         )
