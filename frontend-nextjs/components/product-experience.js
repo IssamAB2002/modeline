@@ -308,16 +308,6 @@ export function ProductExperience({ product, gadget = false, shippingText, minDe
             <span className="pi-delivery">🚚 التوصيل من {formatPrice(Math.min(minDelivery.home, minDelivery.desk))}</span>
           </div>
 
-          {/* Sizes only: the colour is picked once, in the checkout. */}
-          <VariantPicker
-            sizes={sizes}
-            colors={[]}
-            size={size}
-            color={color}
-            error={optionError}
-            onSize={pickSize}
-          />
-
           {avail && (
             <div className="pi-availability">
               <span className={`avail-dot${avail.dot ? ` ${avail.dot}` : ""}`} />
@@ -379,8 +369,8 @@ export function ProductExperience({ product, gadget = false, shippingText, minDe
               </div>
 
               {hasVariants && (
-                // Second copy of the size/colour picker, below the baladia (home)
-                // or hub (desk) field, so the sticky button and the form never skip
+                // The page's only size/colour picker, below the baladia (home) or
+                // hub (desk) field, so the sticky button and the form never skip
                 // the choice. Picks here never scroll the page.
                 <div
                   className={`qo-variants${variantHint ? " hint" : ""}`}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { phoneTypingError } from "@/lib/format";
+import { isValidAlgerianPhone, phoneTypingError } from "@/lib/format";
 
 /** Checkout phone input (cart page and quick order) that validates as you type. */
 export function PhoneField({ id, value, onChange }) {
@@ -27,7 +27,12 @@ export function PhoneField({ id, value, onChange }) {
       />
       {error && <div className="field-error" id={errorId} role="alert">{error}</div>}
       {/* The number is saved before the order is sent (lib/draft-order.js). */}
-      <div className="field-note">قد نتصل بك لإتمام طلبك</div>
+      <div className="field-note">
+        {/* bdi: a "+213 …" number must not be reordered by the Arabic text. */}
+        {isValidAlgerianPhone(value)
+          ? <>سوف نتصل بك على <bdi dir="ltr">{value.trim()}</bdi></>
+          : "سوف نتصل بك لتأكيد طلبك"}
+      </div>
     </div>
   );
 }

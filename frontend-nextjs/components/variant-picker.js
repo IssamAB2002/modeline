@@ -3,10 +3,8 @@
 const DASH = "—";
 
 /**
- * Size + colour picker. Rendered twice on the product page: under the gallery
- * (idPrefix "") and inside the quick-order form (idPrefix "qo-"). Both copies
- * are controlled by the same parent state, so they always show the same choice.
- * Ids keep static's names for the first copy (#size-option-section, ...).
+ * Size + colour picker, shown once on the product page, inside the quick-order
+ * form (idPrefix "qo-").
  */
 export function VariantPicker({ idPrefix = "", sizes, colors, size, color, error, onSize, onColor }) {
   const sizeLabelId = `${idPrefix}size-label`;
