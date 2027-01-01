@@ -12,9 +12,9 @@ from apps.shop.delivery import shipping_fee
 from apps.shop.models import Baladia, Hub, Product, Wilaya
 from apps.shop.pricing import resolve_price
 
-from .meta_capi import remember_context
+from .meta_capi import own_page_url, remember_context
 from .models import DraftOrder, DraftOrderItem, Order, OrderItem
-from .tasks import send_purchase_event_task
+from .tasks import send_lead_event_task, send_purchase_event_task
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +64,12 @@ def _total(lines):
 
 
 @transaction.atomic
-def save_draft(data, tracking):
-    """Create or update this browser's draft from validated serializer data."""
+def save_draft(data, tracking, page_url=""):
+    """Create or update this browser's draft from validated serializer data.
+
+    A new draft is a new lead: its Lead event is queued and its details are
+    returned so the browser can send the same event. Otherwise returns None.
+    """
     session_key, phone = data["session_key"], data["phone"]
     if cache.get_many(_block_keys(session_key, phone)):
         return
@@ -93,11 +97,27 @@ def save_draft(data, tracking):
     # A new number on the same browser is a new person to call.
     if previous and previous.phone != phone:
         fields["contacted"] = False
-    draft, _ = DraftOrder.objects.update_or_create(session_key=session_key, defaults=fields)
+    draft, created = DraftOrder.objects.update_or_create(session_key=session_key, defaults=fields)
     draft.items.all().delete()
     for line in lines:
         line.draft = draft
     DraftOrderItem.objects.bulk_create(lines)
+    if not created:
+        return
+
+    def queue_lead():
+        try:
+            send_lead_event_task.delay(draft.pk, own_page_url(page_url))
+        except Exception:
+            logger.warning("Could not queue the Lead event for draft %s", draft.pk, exc_info=True)
+
+    transaction.on_commit(queue_lead)
+    return {
+        "lead_id": draft.pk,
+        "content_ids": [str(line.product_id) for line in lines],
+        "num_items": sum(line.quantity for line in lines),
+        "value": float(fields["subtotal_da"]),
+    }
 
 
 def reprice(draft):

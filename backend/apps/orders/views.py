@@ -149,20 +149,23 @@ class DraftOrderThrottle(AnonRateThrottle):
 
 
 class DraftOrderView(APIView):
-    """POST /api/orders/draft/ → remember a half-filled checkout. Returns nothing."""
+    """POST /api/orders/draft/ → remember a half-filled checkout.
+
+    Returns the Lead event details when the draft is new, else nothing.
+    """
 
     throttle_classes = [DraftOrderThrottle]
 
     def post(self, request):
         serializer = DraftOrderSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        save_draft(serializer.validated_data, {
+        lead = save_draft(serializer.validated_data, {
             "client_ip": _client_ip(request)[:45],
             "user_agent": request.META.get("HTTP_USER_AGENT", ""),
             "fbp": request.COOKIES.get("_fbp", "")[:255],
             "fbc": request.COOKIES.get("_fbc", "")[:500],
-        })
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        }, page_url=request.META.get("HTTP_REFERER", ""))
+        return Response(lead) if lead else Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class OrderDetailView(RetrieveAPIView):

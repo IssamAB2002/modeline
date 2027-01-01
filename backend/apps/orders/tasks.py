@@ -6,7 +6,7 @@ from celery import Task, shared_task
 from django.db import IntegrityError, OperationalError, transaction
 
 from . import meta_capi
-from .models import FailedOrder, Order, OrderItem
+from .models import DraftOrder, FailedOrder, Order, OrderItem
 from apps.cart.models import Cart
 
 logger = logging.getLogger(__name__)
@@ -30,6 +30,24 @@ def send_purchase_event_task(self, order_id, client_ip, user_agent, fbp, fbc):
     meta_capi.send_purchase_event(
         order, client_ip=client_ip, user_agent=user_agent, fbp=fbp, fbc=fbc,
     )
+
+
+@shared_task(
+    bind=True,
+    autoretry_for=(requests.RequestException,),
+    retry_backoff=True,
+    retry_backoff_max=60,
+    retry_jitter=True,
+    max_retries=3,
+)
+def send_lead_event_task(self, draft_id, page_url):
+    try:
+        draft = (DraftOrder.objects.select_related("wilaya", "baladia")
+                 .prefetch_related("items").get(pk=draft_id))
+    except DraftOrder.DoesNotExist:
+        return  # ordered in the meantime: the Purchase event covers it
+
+    meta_capi.send_lead_event(draft, page_url=page_url)
 
 
 class OrderWriteTask(Task):

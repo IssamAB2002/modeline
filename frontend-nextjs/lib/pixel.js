@@ -45,6 +45,26 @@ export function trackInitiateCheckout({ items, total }) {
   }, { eventID: genEventId("ic") });
 }
 
+// The buyer's name and phone are only known after init. Meta documents matching
+// data on init only, so it is passed through a second init. The pixel hashes it.
+function identify(customer) {
+  whenPixelsReady(() => {
+    if (window.__metaPixelId) window.fbq?.("init", window.__metaPixelId, matchingData(customer));
+  });
+}
+
+/** A shopper left a valid phone. The server sends the same event (same id). */
+export function trackLead({ leadId, contentIds, value, numItems, customer }) {
+  identify(customer);
+  safe("track", "Lead", {
+    content_ids: contentIds,
+    value,
+    num_items: numItems,
+    currency: "DZD",
+    content_type: "product",
+  }, { eventID: `lead_${leadId}` });
+}
+
 // Orders already tracked in this page's lifetime — guards against a Purchase
 // event firing twice for the same order.
 const purchaseTracked = new Set();
@@ -54,11 +74,7 @@ export function trackPurchase({ orderId, items, total, customer }) {
   if (purchaseTracked.has(key)) return;
   purchaseTracked.add(key);
 
-  // The buyer's name and phone are only known now, after init. Meta documents
-  // matching data on init only, so it is passed through a second init.
-  whenPixelsReady(() => {
-    if (window.__metaPixelId) window.fbq?.("init", window.__metaPixelId, matchingData(customer));
-  });
+  identify(customer);
 
   safe("track", "Purchase", {
     content_ids: items.map((i) => String(i.productId)),

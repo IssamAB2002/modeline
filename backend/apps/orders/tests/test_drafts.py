@@ -52,8 +52,8 @@ class DraftOrderTests(TestCase):
         self.assertFalse(DraftOrder.objects.exists())
 
     def test_one_draft_per_browser_priced_by_the_server(self):
-        self.assertEqual(self.save().status_code, 204)
-        self.save(phone="+213 781 61 20 93", full_name="Test")
+        self.assertEqual(self.save().json()["value"], 2000)  # a new draft is a lead
+        self.assertEqual(self.save(phone="+213 781 61 20 93", full_name="Test").status_code, 204)
         draft = DraftOrder.objects.get()
         self.assertEqual((draft.phone, draft.full_name), ("0781612093", "Test"))
         self.assertEqual(draft.subtotal_da, Decimal("2000"))
